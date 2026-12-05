@@ -187,9 +187,10 @@ Namespace Windows.ShaderEditing
         End Sub
 
         Private Sub RefreshAppearance()
-            Dim settings = getAppearance()
-            If settings Is appliedTheme Then Return
-            appliedTheme = settings
+            Dim source = getAppearance()
+            If source Is appliedTheme Then Return
+            appliedTheme = source
+            Dim settings = ShaderEditorChrome.CreateAppearance(source)
             scene.ApplyAppearance(settings)
             If settings.DwmBlurEnabled Then
                 Dim tint = New Color(CInt(settings.BackgroundColor.R), CInt(settings.BackgroundColor.G), CInt(settings.BackgroundColor.B), 110)
