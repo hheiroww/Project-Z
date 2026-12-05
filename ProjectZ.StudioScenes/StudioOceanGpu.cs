@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using SharpDX.Direct3D;
 using SharpDX.Direct3D11;
 using SharpDX.DXGI;
+using SharpDX.Mathematics.Interop;
 using Buffer = SharpDX.Direct3D11.Buffer;
 using Device = SharpDX.Direct3D11.Device;
 
@@ -22,6 +23,7 @@ internal sealed class StudioOceanGpu : IDisposable
     private Texture2D? _frame;
     private Texture2D? _staging;
     private UnorderedAccessView? _frameView;
+    private Field? _spray;
     private int[] _pixels = [];
     private (int Width, int Height) _frameSize;
     private Spectrum _spectrum;
@@ -147,8 +149,16 @@ internal sealed class StudioOceanGpu : IDisposable
                 _lastScale = constants.Surface.Y;
                 _lastChop = constants.Surface.Z;
             }
+            if (ocean.Spray > 0)
+            {
+                _spray ??= new Field(_device, (width + 1) / 2, (height + 1) / 2, 1, Format.R32_UInt);
+                _context.ClearUnorderedAccessView(_spray.Output, default(RawInt4));
+                Dispatch(6, 8, 8, highQuality ? 3 : 2, fields.Displacement.Input,
+                    fields.Surface[_foamIndex].Input, sprayWrite: _spray.Output);
+            }
             Dispatch(5, (width + 7) / 8, (height + 7) / 8, 1,
-                fields.Displacement.Input, fields.Surface[_foamIndex].Input, color: _frameView);
+                fields.Displacement.Input, fields.Surface[_foamIndex].Input, color: _frameView,
+                sprayRead: ocean.Spray > 0 ? _spray?.Input : null);
         }
         finally
         {
@@ -161,7 +171,8 @@ internal sealed class StudioOceanGpu : IDisposable
 
     private void Dispatch(int kernel, int x, int y, int z, ShaderResourceView? readA = null,
         ShaderResourceView? readB = null, ShaderResourceView? history = null,
-        UnorderedAccessView? writeA = null, UnorderedAccessView? writeB = null, UnorderedAccessView? color = null)
+        UnorderedAccessView? writeA = null, UnorderedAccessView? writeB = null, UnorderedAccessView? color = null,
+        ShaderResourceView? sprayRead = null, UnorderedAccessView? sprayWrite = null)
     {
         var compute = _context.ComputeShader;
         compute.Set(_kernels[kernel]);
@@ -171,6 +182,8 @@ internal sealed class StudioOceanGpu : IDisposable
         if (writeA is not null) compute.SetUnorderedAccessView(0, writeA);
         if (writeB is not null) compute.SetUnorderedAccessView(1, writeB);
         if (color is not null) compute.SetUnorderedAccessView(2, color);
+        if (sprayRead is not null) compute.SetShaderResource(3, sprayRead);
+        if (sprayWrite is not null) compute.SetUnorderedAccessView(3, sprayWrite);
         try
         {
             _context.Dispatch(x, y, z);
@@ -183,6 +196,8 @@ internal sealed class StudioOceanGpu : IDisposable
             if (writeA is not null) compute.SetUnorderedAccessView(0, null);
             if (writeB is not null) compute.SetUnorderedAccessView(1, null);
             if (color is not null) compute.SetUnorderedAccessView(2, null);
+            if (sprayRead is not null) compute.SetShaderResource(3, null);
+            if (sprayWrite is not null) compute.SetUnorderedAccessView(3, null);
         }
     }
 
@@ -234,6 +249,8 @@ internal sealed class StudioOceanGpu : IDisposable
         _frameView?.Dispose();
         _frameView = null;
         _frame?.Dispose();
+        _spray?.Dispose();
+        _spray = null;
         _staging?.Dispose();
         _staging = null;
         _frame = new Texture2D(_device, Texture(width, height, 1, Format.R8G8B8A8_UNorm,
@@ -262,21 +279,23 @@ internal sealed class StudioOceanGpu : IDisposable
             Seed = unchecked((uint)ocean.Seed), HighQuality = quality ? 1u : 0u, SkyEnabled = scene.Sky.Enabled ? 1u : 0u,
             Surface = new((float)Math.IEEERemainder(seconds, Period), scaleFromSound, ocean.Choppiness * scaleFromSound, persistence),
             Wind = new(ocean.WindSpeed, Radians(ocean.WindDirection), ocean.Fetch, ocean.Depth),
-            Material = new(ocean.Swell, ocean.Foam, ocean.Roughness, 0),
-            Eye = new(pose.X, MathF.Max(.35f, ocean.EyeHeight + pose.Y), pose.Z, 2 * scale / height),
+            Material = new(ocean.Swell, ocean.Foam, ocean.Roughness, ocean.Spray),
+            Eye = new(pose.X, pose.OceanHeight(ocean.EyeHeight), pose.Z, 2 * scale / height),
             Forward = new(forward, 0),
             RightExtent = new((right * cr + up * sr) * (scale * width / height), 0),
             UpExtent = new((up * cr - right * sr) * scale, 0),
             Sun = new(-sa * cs, ss, -ca * cs, 0),
             SkyTop = new(Linear(scene.Sky.TopColor), 0),
             SkyHorizon = new(Linear(scene.Sky.HorizonColor), 0),
-            Atmosphere = new(ocean.CloudCoverage, ocean.Haze, ocean.SunIntensity, 0)
+            Atmosphere = new(ocean.CloudCoverage, ocean.Haze, ocean.SunIntensity, 0),
+            WaterTint = new(Linear(ocean.WaterColor), 0), FoamTint = new(Linear(ocean.FoamColor), 0),
+            SandTint = new(Linear(ocean.SandColor), 0), SunTint = new(Linear(ocean.SunColor), 0)
         };
     }
 
     private static float Radians(float degrees) => degrees * MathF.PI / 180;
 
-    private static Vector3 Linear(int argb)
+    internal static Vector3 Linear(int argb)
     {
         static float Channel(int code)
         {
@@ -298,6 +317,7 @@ internal sealed class StudioOceanGpu : IDisposable
         _waves?.Dispose();
         _frameView?.Dispose();
         _frame?.Dispose();
+        _spray?.Dispose();
         _staging?.Dispose();
         _parameters?.Dispose();
         _sampler?.Dispose();
@@ -320,6 +340,7 @@ internal sealed class StudioOceanGpu : IDisposable
         internal uint Width, Height, Size, Log2Size;
         internal uint Seed, HighQuality, SkyEnabled, Padding;
         internal Vector4 Surface, Wind, Material, Eye, Forward, RightExtent, UpExtent, Sun, SkyTop, SkyHorizon, Atmosphere;
+        internal Vector4 WaterTint, FoamTint, SandTint, SunTint;
     }
 
     private sealed class Field : IDisposable
@@ -328,9 +349,13 @@ internal sealed class StudioOceanGpu : IDisposable
         internal ShaderResourceView Input { get; }
         internal UnorderedAccessView Output { get; }
 
-        internal Field(Device device, int size)
+        internal Field(Device device, int size) : this(device, size, size, Cascades, Format.R32G32B32A32_Float)
         {
-            _texture = new Texture2D(device, Texture(size, size, Cascades, Format.R32G32B32A32_Float,
+        }
+
+        internal Field(Device device, int width, int height, int layers, Format format)
+        {
+            _texture = new Texture2D(device, Texture(width, height, layers, format,
                 ResourceUsage.Default, BindFlags.ShaderResource | BindFlags.UnorderedAccess, CpuAccessFlags.None));
             try
             {

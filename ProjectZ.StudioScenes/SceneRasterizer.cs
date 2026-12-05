@@ -2,7 +2,7 @@ using System.Numerics;
 
 namespace ProjectZ.StudioScenes;
 
-internal enum SurfaceLighting { Model, Land, Water }
+internal enum SurfaceLighting { Model, Land, Water, BakedLand, Foliage }
 
 internal readonly record struct TerrainFog(Vector2 Eye, float Start, float End)
 {
@@ -42,6 +42,7 @@ internal sealed class SceneRasterizer
     private (int Width, int Height) _cachedSize;
     private int[] _cachedPixels = [];
     private float[] _cachedDepth = [];
+    private readonly Dictionary<TerrainGeometry, (SceneVertex[] Vertices, int[] Indices)> _nearFoliage = new();
 
     internal ReadOnlySpan<int> Pixels => _pixels;
 
@@ -90,7 +91,8 @@ internal sealed class SceneRasterizer
             return;
 
         foreach (var chunk in terrain)
-            Draw(chunk.Land, chunk.Indices, chunk.Material, SurfaceLighting.Land);
+            Draw(chunk.Land, chunk.Indices, chunk.Material, chunk.BakedLighting ? SurfaceLighting.BakedLand : SurfaceLighting.Land);
+        DrawFoliage(terrain, fog);
         if (count > MaximumCachedTerrainPixels)
             return;
         if (_cachedPixels.Length != count)
@@ -108,6 +110,27 @@ internal sealed class SceneRasterizer
         _cachedAnisotropicFiltering = anisotropicFiltering;
     }
 
+    private void DrawFoliage(IReadOnlyList<TerrainGeometry> terrain, TerrainFog fog)
+    {
+        const int detailedTiles = 4;
+        var nearby = terrain.Take(detailedTiles).Where(chunk => chunk.Foliage.Length > 0 &&
+            (fog.End <= 0 || Vector2.DistanceSquared(fog.Eye, new Vector2(chunk.Region.X, chunk.Region.Z)) <= 7.5f * 7.5f)).ToArray();
+        foreach (var previous in _nearFoliage.Keys.ToArray())
+            if (!nearby.Contains(previous)) _nearFoliage.Remove(previous);
+        foreach (var chunk in terrain)
+        {
+            if (chunk.Foliage.Length == 0) continue;
+            var range = 16 + chunk.Region.Extent * 1.5f;
+            if (fog.End > 0 && Vector2.DistanceSquared(fog.Eye, new Vector2(chunk.Region.X, chunk.Region.Z)) > range * range) continue;
+            if (nearby.Contains(chunk))
+            {
+                if (!_nearFoliage.TryGetValue(chunk, out var mesh)) _nearFoliage.Add(chunk, mesh = chunk.DetailedFoliage());
+                Draw(mesh.Vertices, mesh.Indices, surface: SurfaceLighting.Foliage);
+            }
+            else Draw(chunk.Foliage, chunk.FoliageIndices, surface: SurfaceLighting.Foliage);
+        }
+    }
+
     internal void Release()
     {
         _pixels = [];
@@ -119,6 +142,7 @@ internal sealed class SceneRasterizer
         _cachedSky = null;
         _cachedPixels = [];
         _cachedDepth = [];
+        _nearFoliage.Clear();
     }
 
     internal void Draw(ReadOnlySpan<SceneVertex> vertices, ReadOnlySpan<int> indices, MeshTexture? texture = null,
@@ -136,7 +160,7 @@ internal sealed class SceneRasterizer
             var vertex = vertices[index];
             var point = vertex.Position;
             var color = vertex.Tint;
-            if (surface == SurfaceLighting.Land)
+            if (surface is SurfaceLighting.Land or SurfaceLighting.Foliage)
             {
                 var slope = Math.Max(0, Vector3.Dot(vertex.Normal, Light));
                 var shade = .37f + .63f * slope;
@@ -147,7 +171,15 @@ internal sealed class SceneRasterizer
                 water.Apply(waves[index], ref point, ref color);
             }
             if (_fog.End > 0 && surface != SurfaceLighting.Model)
+            {
                 color.W *= _fog.Coverage(point);
+                if (surface == SurfaceLighting.Foliage)
+                {
+                    var distance = Vector2.Distance(_fog.Eye, new Vector2(point.X, point.Z));
+                    var fade = Math.Clamp((16 - distance) / 5, 0, 1);
+                    color.W *= fade * fade * (3 - 2 * fade);
+                }
+            }
             var projected = new ClipVertex(Vector4.Transform(new Vector4(point, 1), _camera), vertex.UV, color);
             _projected[index] = projected;
             var position = projected.Position;

@@ -6,6 +6,9 @@ static const float Pi = 3.14159265359;
 static const float Tau = 6.28318530718;
 static const float Gravity = 9.81;
 static const float Period = 200.0;
+static const float AirToWater = 1.0 / 1.333;
+static const float3 WaterExtinction = float3(0.39, 0.115, 0.068);
+static const float3 WaterScattering = float3(0.013, 0.023, 0.027);
 static const float CascadeLength[4] = { 192.0, 63.0, 19.0, 5.5 };
 
 cbuffer Frame : register(b0)
@@ -14,7 +17,7 @@ cbuffer Frame : register(b0)
     uint OceanSeed, HighQuality, SkyEnabled, Padding;
     float4 Surface;           // phase, displacement scale, chop scale, foam persistence
     float4 Wind;              // speed, direction radians, fetch, depth
-    float4 Material;          // swell balance, foam amount, roughness, locked frame time
+    float4 Material;          // swell balance, foam amount, roughness, spray amount
     float4 Eye;               // world eye, vertical pixel angle
     float4 Forward;
     float4 RightExtent;
@@ -23,14 +26,20 @@ cbuffer Frame : register(b0)
     float4 SkyTop;
     float4 SkyHorizon;
     float4 Atmosphere;        // cloud coverage, haze, sun strength
+    float4 WaterTint;
+    float4 FoamTint;
+    float4 SandTint;
+    float4 SunTint;
 };
 
 Texture2DArray<float4> ReadA : register(t0);
 Texture2DArray<float4> ReadB : register(t1);
 Texture2DArray<float4> FoamHistory : register(t2);
+Texture2D<uint> SprayInput : register(t3);
 RWTexture2DArray<float4> WriteA : register(u0);
 RWTexture2DArray<float4> WriteB : register(u1);
 RWTexture2D<unorm float4> Output : register(u2);
+RWTexture2D<uint> SprayOutput : register(u3);
 SamplerState FieldSampler : register(s0);
 
 uint Hash(uint x)
@@ -251,11 +260,11 @@ float3 Sky(float3 ray, bool detailed, bool sunDisk)
     float elevation = max(ray.y, 0.0);
     float3 sky = lerp(SkyHorizon.rgb, SkyTop.rgb, 1.0 - exp(-6.4 * elevation));
     float alignment = saturate(dot(ray, Sun.xyz));
-    float3 sunTint = float3(1.0, 0.89, 0.73);
+    float3 sunColor = SunTint.rgb;
     float daylight = smoothstep(-0.045, 0.075, Sun.y) * Atmosphere.z;
     float air = 0.19 * pow(alignment, 12.0) + 0.27 * pow(alignment, 76.0);
     float solar = smoothstep(0.99950, 0.99984, alignment) * 6.0 + pow(alignment, 1150.0) * 0.93;
-    sky += sunTint * (air * daylight);
+    sky += sunColor * (air * daylight);
     if (detailed && elevation > 0.025 && Atmosphere.x > 0.0)
     {
         float2 xy = ray.xz * (3.6 / (elevation + 0.078)) + float2(5.15, 9.8);
@@ -264,10 +273,10 @@ float3 Sky(float3 ray, bool detailed, bool sunDisk)
         float thick = CloudDensity(xy - Sun.xz * 0.26);
         float shade = 0.76 + 0.30 * saturate((amount - thick) * 4.0 + 0.46);
         float3 cream = lerp(float3(0.67, 0.77, 0.87), float3(1.14, 1.10, 1.03), shade);
-        sky = lerp(sky, cream + sunTint * air * 0.35, amount * 0.92);
+        sky = lerp(sky, cream + sunColor * air * 0.35, amount * 0.92);
         solar *= 1.0 - 0.56 * amount;
     }
-    return sky + (sunDisk ? sunTint * (solar * daylight) : 0.0);
+    return sky + (sunDisk ? sunColor * (solar * daylight) : 0.0);
 }
 
 float SampleWeight(float footprint, float length)
@@ -282,8 +291,10 @@ float HeightAt(float2 position, float footprint)
     [unroll] for (uint layer = 0; layer < 4u; layer++)
     {
         float length = CascadeLength[layer];
-        height += SampleWeight(footprint, length)
-            * ReadA.SampleLevel(FieldSampler, float3(position / length + 0.5 / WaveSize, layer), 0).y;
+        // Short waves shape lighting at preview cadence. The long cascades dominate the ray hit.
+        if (HighQuality != 0u || layer < 2u)
+            height += SampleWeight(footprint, length)
+                * ReadA.SampleLevel(FieldSampler, float3(position / length + 0.5 / WaveSize, layer), 0).y;
     }
     return height;
 }
@@ -313,6 +324,112 @@ float Fresnel(float mu, float roughness)
     float exponent = 5.0 * exp(-2.69 * roughness);
     return waterIndex + (1.0 - waterIndex) * pow(1.0 - saturate(mu), exponent)
         / (1.0 + 22.7 * roughness * sqrt(roughness));
+}
+
+[numthreads(8, 8, 1)]
+void SprayCS(uint3 id : SV_DispatchThreadID)
+{
+    // World-space, bounded ballistic droplets. Hashing the cell and taking a wrapped age makes seeks repeatable.
+    const float spacing = 0.47;
+    int2 cell = int2(floor(Eye.xz / spacing)) + int2(id.xy) - 32;
+    uint key = (uint)cell.x * 0x9e3779b1u ^ (uint)cell.y * 0x85ebca6bu ^ OceanSeed ^ id.z * 0x27d4eb2du;
+    float2 jitter = float2(Hash(key), Hash(key ^ 0xa7u)) * (1.0 / 4294967296.0);
+    float2 position = (cell + jitter) * spacing;
+    float3 displacement;
+    float2 slope;
+    float foam;
+    SurfaceAt(position, 0.10, displacement, slope, foam);
+    float activity = smoothstep(0.25, 0.9, foam) * smoothstep(0.07, 0.7, displacement.y)
+        * smoothstep(4.0, 12.0, Wind.x) * Material.w;
+    if (activity < 0.012 || jitter.x > saturate(activity)) return;
+
+    float agePhase = frac(Surface.x * (151.0 / Period) + jitter.y);
+    float age = agePhase * 0.75;
+    float lift = age * (1.8 + 2.8 * jitter.x - 4.905 * age);
+    if (lift < 0.015) return;
+    float2 windDirection = float2(cos(Wind.y), sin(Wind.y));
+    float2 travel = (windDirection * Wind.x * (0.11 + jitter.y * 0.12) - slope * 0.45) * age;
+    float3 droplet = float3(position.x + displacement.x + travel.x, displacement.y + lift, position.y + displacement.z + travel.y);
+    float3 delta = droplet - Eye.xyz;
+    float distance = length(delta);
+    float forwardDistance = dot(delta, Forward.xyz);
+    if (forwardDistance < 0.30 || distance > 27.0) return;
+    float2 ndc = float2(dot(delta, RightExtent.xyz) / dot(RightExtent.xyz, RightExtent.xyz),
+        -dot(delta, UpExtent.xyz) / dot(UpExtent.xyz, UpExtent.xyz)) / forwardDistance;
+    if (any(abs(ndc) > 1.0)) return;
+
+    uint2 size = (uint2(TargetWidth, TargetHeight) + 1u) / 2u;
+    float2 screen = (ndc * 0.5 + 0.5) * size;
+    int2 pixel = int2(floor(screen));
+    float opacity = saturate(activity * 1.4 + 0.18) * (1.0 - smoothstep(0.43, 0.82, agePhase))
+        * (1.0 - smoothstep(13.0, 27.0, distance)) * 0.62;
+    uint packedDepth = ((uint)((30.0 - distance) * 256.0)) << 8u;
+    uint ignored;
+    if (all(pixel >= 0) && all(pixel < int2(size)))
+        InterlockedMax(SprayOutput[pixel], packedDepth | (uint)(opacity * 255.0), ignored);
+    int2 neighbor = pixel + int2(0, (frac(screen.y) > 0.5) ? 1 : -1);
+    if (all(neighbor >= 0) && all(neighbor < int2(size)))
+        InterlockedMax(SprayOutput[neighbor], packedDepth | (uint)(opacity * 105.0), ignored);
+}
+
+float DielectricFresnel(float incident, float transmitted)
+{
+    float s = (AirToWater * incident - transmitted) / (AirToWater * incident + transmitted);
+    float p = (incident - AirToWater * transmitted) / (incident + AirToWater * transmitted);
+    return 0.5 * (s * s + p * p);
+}
+
+float CausticFocus(float2 floorPoint, float3 sunRay, float sunPath, float footprint)
+{
+    // Inverse-project into the water's slope field and estimate the convergence of the refracted sun rays.
+    const float span = 0.28;
+    const uint layer = 2u;
+    float2 entry = (floorPoint - sunRay.xz * sunPath) / CascadeLength[layer] + 0.5 / WaveSize;
+    float offset = span / CascadeLength[layer];
+    float2 slope = ReadB.SampleLevel(FieldSampler, float3(entry, layer), 0).xy;
+    float2 dx = ReadB.SampleLevel(FieldSampler, float3(entry + float2(offset, 0), layer), 0).xy - slope;
+    float2 dz = ReadB.SampleLevel(FieldSampler, float3(entry + float2(0, offset), layer), 0).xy - slope;
+    float propagation = (1.0 - AirToWater) * sunPath / span;
+    float area = (1.0 + propagation * dx.x) * (1.0 + propagation * dz.y) - propagation * propagation * dx.y * dz.x;
+    float focus = rcp(max(0.45, abs(area)));
+    return lerp(1.0, focus, 0.70 * (1.0 - smoothstep(0.12, 0.65, footprint)));
+}
+
+float3 TransmittedLight(float3 intoWater, float2 position, float crestHeight, float foam, float footprint, float daylight)
+{
+    float viewDown = max(0.14, -intoWater.y);
+    float depth = max(0.12, Wind.w + crestHeight);
+    float eyePath = depth / viewDown;
+    float3 throughSun = refract(-Sun.xyz, float3(0, 1, 0), AirToWater);
+    float sunDown = max(0.14, -throughSun.y);
+    float sunPower = daylight * (1.0 - DielectricFresnel(abs(Sun.y), sunDown)) * saturate(Sun.y * 4.0) * 0.34;
+    float3 sunColor = SunTint.rgb * sunPower;
+
+    // Integrate single scattering in a homogeneous water column. Downwelling sun has its own extinction path.
+    float3 ambient = float3(0.14, 0.19, 0.18) * WaterScattering * ((1.0 - exp(-WaterExtinction * eyePath)) / WaterExtinction);
+    float3 sunExtinction = WaterExtinction * (1.0 + viewDown / sunDown);
+    const float g = 0.76;
+    float scatteringAngle = dot(intoWater, -throughSun);
+    float phaseBase = 1.0 + g * g - 2.0 * g * scatteringAngle;
+    float phase = min(3.0, (1.0 - g * g) * rcp(phaseBase) * rsqrt(phaseBase));
+    float3 direct = sunColor * WaterScattering * ((1.0 - exp(-sunExtinction * eyePath)) / sunExtinction)
+        * (0.35 + phase);
+
+    // Breaking crests entrain air. A thin layer of bubbles broadens the forward-scattered light.
+    float aeration = foam * smoothstep(0.03, 0.85, crestHeight) * (1.0 - smoothstep(0.4, 1.5, footprint));
+    float3 bubbles = float3(0.032, 0.075, 0.092) * aeration * (0.30 + daylight * (0.22 + phase * 0.38));
+    float3 bottom = 0.0;
+    if (Wind.w < 32.0)
+    {
+        float2 floorPoint = position + intoWater.xz * eyePath;
+        float3 sand = SandTint.rgb * lerp(0.74, 1.23, Noise(floorPoint * 0.22));
+        float focus = 1.0;
+        if (Wind.w < 12.0 && footprint < 0.65 && sunPower > 0.01)
+            focus = CausticFocus(floorPoint, throughSun, depth / sunDown, footprint);
+        bottom = sand * exp(-sunExtinction * eyePath) * (0.16 + sunColor * focus * 1.8)
+            * (1.0 - smoothstep(8.0, 32.0, Wind.w));
+    }
+    return WaterTint.rgb * (ambient + direct + bubbles) + bottom;
 }
 
 float SmithBeckmann(float cosine, float roughness)
@@ -364,7 +481,7 @@ float SeaIntersection(float3 ray, float flat, float footprint)
     // solve at the undisplaced plane can converge to an occluded back face.
     float reach = min(22.0, min(Eye.y * 1.25, 1.90 * Surface.y) / max(0.055, -ray.y)) * nearWave;
     float start = max(0.06, flat - reach);
-    uint steps = HighQuality != 0u ? 8u : 5u;
+    uint steps = HighQuality != 0u ? 8u : 4u;
     float stride = (flat + reach - start) / steps;
     float before = Eye.y + ray.y * start - HeightAt(Eye.xz + ray.xz * start, footprint) * nearWave;
     [loop] for (uint stepIndex = 1u; stepIndex <= steps; stepIndex++)
@@ -382,12 +499,12 @@ float SeaIntersection(float3 ray, float flat, float footprint)
     return flat;
 }
 
-float3 Water(float3 ray)
+float3 Water(float3 ray, out float distance)
 {
     float downward = -ray.y;
     float flat = min(2600.0, Eye.y / downward);
     float footprint = flat * Eye.w / max(0.17, sqrt(downward));
-    float distance = SeaIntersection(ray, flat, footprint);
+    distance = SeaIntersection(ray, flat, footprint);
     float2 hit = Eye.xz + ray.xz * distance;
     float3 displacement;
     float2 slope;
@@ -402,29 +519,28 @@ float3 Water(float3 ray)
     float2 ripple = micro > 0.002 ? MicroSlope(hit, footprint) : 0.0;
     float3 normal = normalize(float3(-slope.x - ripple.x, 1.0, -slope.y - ripple.y));
     float3 view = -ray;
+    // A shading normal can point behind a displaced crest at grazing angles. Keep refraction on the visible face.
+    float facing = dot(normal, view);
+    if (facing < 0.002)
+        normal = normalize(lerp(normal, float3(0, 1, 0), saturate((0.002 - facing) / (downward - facing + 0.0001))));
     float3 reflectDirection = reflect(ray, normal);
+    float3 throughView = refract(ray, normal, AirToWater);
     float3 halfway = normalize(Sun.xyz + view + float3(0.0, 0.00001, 0.0));
     float roughness = clamp(Material.z + 0.07 * smoothstep(32.0, 445.0, distance)
         + 0.14 * foam, 0.036, 0.90);
     float nv = saturate(dot(normal, view));
     float nl = saturate(dot(normal, Sun.xyz));
     float nh = saturate(dot(normal, halfway));
-    float fresnel = Fresnel(nv, roughness);
+    float fresnel = DielectricFresnel(nv, saturate(-dot(normal, throughView)));
     float masking = 1.0 / (1.0 + SmithBeckmann(nv, roughness) + SmithBeckmann(nl, roughness));
     float spec = masking * Fresnel(saturate(dot(halfway, view)), roughness)
         * Beckmann(nh, roughness) * nl / max(0.045, 4.0 * Sun.y);
     float daylight = smoothstep(-0.025, 0.11, Sun.y) * Atmosphere.z;
 
-    float3 deep = float3(0.009, 0.040, 0.065) * (0.68 + 0.53 * nl);
-    float back = pow(saturate(dot(ray, Sun.xyz)), 6.0);
-    float litCrest = smoothstep(-0.32, 0.77, displacement.y);
-    float3 scattering = float3(0.018, 0.090, 0.106) * litCrest * (0.42 + 0.82 * back) * daylight;
-    float3 reflection = Sky(reflectDirection, false, false);
+    float3 reflection = Sky(float3(reflectDirection.x, abs(reflectDirection.y), reflectDirection.z), false, false);
     if (HighQuality != 0u && footprint < 0.29 && reflectDirection.y > 0.12)
         reflection = lerp(reflection, Sky(reflectDirection, true, false), 0.23);
-    reflection *= float3(0.45, 0.61, 0.73);
-    reflection = min(reflection, 1.12);
-    float3 water = (deep + scattering) * (1.0 - fresnel) + reflection * fresnel;
+    float3 water = lerp(TransmittedLight(throughView, hit, displacement.y, foam, footprint, daylight), reflection, fresnel);
 
     float crests = smoothstep(-0.56, 0.27, displacement.y + 0.57 * foam);
     float coverage = smoothstep(0.25, 0.86, foam) * crests;
@@ -436,8 +552,8 @@ float3 Water(float3 ray)
         float pockets = smoothstep(0.27, 0.65, grain) * 0.91 + 0.05;
         coverage *= lerp(pockets, 0.73, smoothstep(0.16, 1.2, footprint));
     }
-    water += float3(1.0, 0.94, 0.80) * min(5.0, spec * 3.10) * daylight * (1.0 - 0.54 * coverage);
-    water = lerp(water, float3(0.70, 0.81, 0.85) * (0.76 + nl * 0.34), coverage * 0.95);
+    water += SunTint.rgb * min(5.0, spec * 3.10) * daylight * (1.0 - 0.54 * coverage);
+    water = lerp(water, FoamTint.rgb * (0.76 + nl * 0.34), coverage * 0.95);
     float haze = 1.0 - exp(-distance * 0.0041 * Atmosphere.y);
     return lerp(water, Sky(ray, false, false), haze);
 }
@@ -457,7 +573,25 @@ void RenderCS(uint3 id : SV_DispatchThreadID)
     float3 ray = normalize(Forward.xyz + RightExtent.xyz * (2.0 * uv.x - 1.0)
         + UpExtent.xyz * (1.0 - 2.0 * uv.y));
     bool water = ray.y < -0.0007;
-    float3 linearColor = water ? Water(ray) : Sky(ray, true, true);
+    float distance = 2600.0;
+    float3 linearColor;
+    if (water)
+        linearColor = Water(ray, distance);
+    else
+        linearColor = Sky(ray, true, true);
     float alpha = (water || SkyEnabled != 0u) ? 1.0 : 0.0;
-    Output[id.xy] = float4(Display(linearColor) * alpha, alpha);
+    float3 color = Display(linearColor) * alpha;
+    if (Material.w > 0.0)
+    {
+        uint spray = SprayInput.Load(int3(id.xy / 2u, 0));
+        if ((spray & 255u) != 0u)
+        {
+            float sprayDistance = 30.0 - (spray >> 8u) * (1.0 / 256.0);
+            float opacity = ((spray & 255u) / 255.0) * smoothstep(-0.04, 0.14, distance - sprayDistance);
+            float3 lighting = FoamTint.rgb * (0.45 + SunTint.rgb * (0.37 * saturate(Sun.y * 4.0)) * Atmosphere.z);
+            color = lerp(color, Display(lighting), opacity);
+            alpha = lerp(alpha, 1.0, opacity);
+        }
+    }
+    Output[id.xy] = float4(color, alpha);
 }

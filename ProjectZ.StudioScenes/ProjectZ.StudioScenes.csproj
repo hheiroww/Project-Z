@@ -5,9 +5,10 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>1.2.1</Version>
+    <Version>1.2.2</Version>
     <StudioScenesProjectZVersion Condition="'$(StudioScenesProjectZVersion)' == ''">2026.11.20.1</StudioScenesProjectZVersion>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeTerrainMaterials Condition="'$(IncludeTerrainMaterials)' == ''">true</IncludeTerrainMaterials>
     <Description>Shared portable model and terrain scenes for Project-Z applications.</Description>
   </PropertyGroup>
   <ItemGroup>
@@ -19,6 +20,11 @@
     <EmbeddedResource Include="Shaders/StudioOcean.hlsl" LogicalName="ProjectZ.StudioScenes.StudioOcean.hlsl" />
     <PackageReference Include="SharpDX.Direct3D11" Version="4.2.0" />
     <InternalsVisibleTo Include="StudioScenes" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(IncludeTerrainMaterials)' == 'true'">
+    <Content Include="TerrainMaterials/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+             Pack="true" PackagePath="contentFiles/any/any/TerrainMaterials/%(RecursiveDir)%(Filename)%(Extension)"
+             PackageCopyToOutput="true" />
   </ItemGroup>
   <ItemGroup Condition="'$(StudioScenesProjectZRoot)' == ''">
     <PackageReference Include="ProjectZ" Version="$(StudioScenesProjectZVersion)" />

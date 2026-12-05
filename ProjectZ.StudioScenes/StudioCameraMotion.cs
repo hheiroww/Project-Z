@@ -5,7 +5,10 @@ public enum StudioBeatGrid { Free, Bar, Half, Quarter, Eighth, Sixteenth }
 
 /// <summary>Quarter-note transport position and tempo. Hosts can omit position when only elapsed time is available.</summary>
 public readonly record struct StudioClock(double Tempo = 0, double? BeatPosition = null);
-public readonly record struct StudioCameraPose(StudioCamera Camera, float X, float Y, float Z);
+public readonly record struct StudioCameraPose(StudioCamera Camera, float X, float Y, float Z)
+{
+    internal float OceanHeight(float eyeHeight) => MathF.Max(.35f, Camera.FreeMovement ? Y : eyeHeight + Y);
+}
 
 public sealed record StudioCameraKeyframe
 {
@@ -104,32 +107,38 @@ public sealed record StudioCameraMotion
     /// <summary>Samples a continuous camera pose. Beat snapping is applied to authored keys, leaving playback smooth.</summary>
     public StudioCameraPose Sample(StudioCamera baseCamera, double seconds, StudioClock clock = default)
     {
+        var origin = baseCamera.FreeMovement
+            ? new StudioCameraPose(baseCamera, baseCamera.X, baseCamera.Y, baseCamera.Z)
+            : new StudioCameraPose(baseCamera, 0, 0, 0);
         if (Mode == StudioCameraMode.Static)
-            return new(baseCamera, 0, 0, 0);
+            return origin;
         var beat = GetBeat(seconds, clock);
         if (Mode == StudioCameraMode.Flythrough)
         {
             var yaw = baseCamera.Yaw * (MathF.PI / 180);
             var distance = (float)Math.Clamp(beat * DistancePerBeat, -1_000_000, 1_000_000);
-            return new(baseCamera, -MathF.Sin(yaw) * distance, 0, -MathF.Cos(yaw) * distance);
+            var pitch = baseCamera.FreeMovement ? baseCamera.Pitch * (MathF.PI / 180f) : 0;
+            var horizontal = MathF.Cos(pitch) * distance;
+            return new(baseCamera, origin.X - MathF.Sin(yaw) * horizontal, origin.Y - MathF.Sin(pitch) * distance,
+                origin.Z - MathF.Cos(yaw) * horizontal);
         }
         if (Mode == StudioCameraMode.Orbit)
         {
             var progress = beat / Math.Max(DurationBeats, .25);
             var turn = Loop ? progress - Math.Floor(progress) : Math.Clamp(progress, 0, 1);
-            return new(baseCamera with { Yaw = baseCamera.Yaw + (float)(turn * 360) }, 0, 0, 0);
+            return origin with { Camera = baseCamera with { Yaw = baseCamera.Yaw + (float)(turn * 360) } };
         }
         if (Keyframes.Count == 0)
-            return new(baseCamera, 0, 0, 0);
+            return origin;
         if (Keyframes.Count == 1)
-            return Pose(Keyframes[0]);
+            return Pose(Keyframes[0], baseCamera.FreeMovement);
 
         var first = Keyframes[0];
         var last = Keyframes[^1];
         if (!Loop)
         {
-            if (beat <= first.Beat) return Pose(first);
-            if (beat >= last.Beat) return Pose(last);
+            if (beat <= first.Beat) return Pose(first, baseCamera.FreeMovement);
+            if (beat >= last.Beat) return Pose(last, baseCamera.FreeMovement);
         }
 
         var cycle = Math.Max(DurationBeats, last.Beat + .25);
@@ -148,6 +157,7 @@ public sealed record StudioCameraMotion
         var b = p2.Key.Camera;
         var camera = new StudioCamera
         {
+            FreeMovement = baseCamera.FreeMovement,
             Yaw = MoveAngle(a.Yaw, b.Yaw, ease),
             Pitch = Lerp(a.Pitch, b.Pitch, ease),
             Roll = MoveAngle(a.Roll, b.Roll, ease),
@@ -220,7 +230,8 @@ public sealed record StudioCameraMotion
             (-2 * t3 + 3 * t2) * b + (t3 - t2) * m2, -1_000_000, 1_000_000);
     }
 
-    private static StudioCameraPose Pose(StudioCameraKeyframe key) => new(key.Camera, key.X, key.Y, key.Z);
+    private static StudioCameraPose Pose(StudioCameraKeyframe key, bool freeMovement) =>
+        new(key.Camera with { FreeMovement = freeMovement }, key.X, key.Y, key.Z);
     private static float Lerp(float a, float b, float t) => a + (b - a) * t;
     private static float MoveAngle(float a, float b, float t) => a + MathF.IEEERemainder(b - a, 360) * t;
 }

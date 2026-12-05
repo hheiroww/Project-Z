@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace ProjectZ.StudioScenes;
 
 public enum StudioSceneKind { Terrain = 0, Model = 1, TerrainAndModel = 2, Ocean = 3 }
@@ -17,14 +19,31 @@ public sealed record StudioScene
     public bool HasModel => Kind is StudioSceneKind.Model or StudioSceneKind.TerrainAndModel;
     public bool HasOcean => Kind == StudioSceneKind.Ocean;
 
+    public static StudioScene CreateLandscape() => new()
+    {
+        Kind = StudioSceneKind.Terrain,
+        Camera = new StudioCamera { Pitch = 24, Yaw = 32, FieldOfView = 52 },
+        Terrain = new StudioTerrain
+        {
+            Grid = 145, Relief = .79f,
+            Foliage = new StudioTerrainFoliage { TreeDensity = .68f, GrassCoverage = .60f },
+            Material = new StudioTerrainMaterial
+            {
+                TexturePreset = StudioTerrainTexturePreset.Temperate, TextureResolution = 384,
+                Detail = new StudioTerrainSurfaceDetail()
+            }
+        },
+        Sky = new StudioSky { Enabled = true }
+    };
+
     public static StudioScene CreateOcean() => new()
     {
         Kind = StudioSceneKind.Ocean,
-        Camera = new StudioCamera { Pitch = -.8f, Yaw = 18, FieldOfView = 56 },
+        Camera = new StudioCamera { Pitch = 8.5f, Yaw = 5, FieldOfView = 48 },
         Ocean = new StudioOcean
         {
-            WindSpeed = 14, Choppiness = 1.4f, WaveScale = 1.03f, Foam = .9f, EyeHeight = 2.6f,
-            SunElevation = 13, SunAzimuth = 22, Roughness = .115f
+            WindSpeed = 14, Choppiness = 1.4f, WaveScale = 1.03f, Foam = .9f, EyeHeight = 4.2f,
+            SunElevation = 13, SunAzimuth = 29, Roughness = .115f
         },
         Sky = new StudioSky
         {
@@ -40,6 +59,42 @@ public sealed record StudioScene
         Model = Model with { Ik = Model.Ik is { } chain ? chain with { } : null }
     };
 
+    /// <summary>Switches camera projection and converts authored path positions to the new coordinate space.</summary>
+    public void SetFreeCamera(bool enabled)
+    {
+        if (Camera.FreeMovement == enabled)
+            return;
+        if (enabled)
+        {
+            (Camera.X, Camera.Y, Camera.Z) = OrbitOffset(Camera);
+            if (!HasOcean)
+                Camera.Zoom = 1;
+        }
+        var direction = enabled ? 1 : -1;
+        foreach (var key in Motion.Keyframes)
+        {
+            var offset = OrbitOffset(key.Camera);
+            key.X = Math.Clamp(key.X + direction * offset.X, -1_000_000, 1_000_000);
+            key.Y = Math.Clamp(key.Y + direction * offset.Y, -1_000_000, 1_000_000);
+            key.Z = Math.Clamp(key.Z + direction * offset.Z, -1_000_000, 1_000_000);
+            if (enabled && !HasOcean)
+                key.Camera.Zoom = 1;
+        }
+        Camera.FreeMovement = enabled;
+    }
+
+    private (float X, float Y, float Z) OrbitOffset(StudioCamera camera)
+    {
+        if (HasOcean)
+            return (0, Ocean.EyeHeight, 0);
+        const float degrees = MathF.PI / 180f;
+        var framing = HasTerrain ? 5.05f + MathF.Max(0, Terrain.Relief - .65f) * .65f : 3.05f;
+        var distance = framing / camera.Zoom;
+        var (sinYaw, cosYaw) = MathF.SinCos(camera.Yaw * degrees);
+        var (sinPitch, cosPitch) = MathF.SinCos(camera.Pitch * degrees);
+        return (sinYaw * cosPitch * distance, sinPitch * distance - (HasTerrain ? .08f : 0), cosYaw * cosPitch * distance);
+    }
+
     public void Validate()
     {
         if (Version != 1 || !Enum.IsDefined(Kind) || Camera is null || Terrain is null || Model is null || Sky is null || Ocean is null || Motion is null)
@@ -50,6 +105,9 @@ public sealed record StudioScene
         SceneRanges.Check(Camera.Roll, -3600, 3600, "Camera roll");
         SceneRanges.Check(Camera.Zoom, .2f, 3f, "Camera zoom");
         SceneRanges.Check(Camera.FieldOfView, 18, 90, "Camera field of view");
+        SceneRanges.Check(Camera.X, -1_000_000, 1_000_000, "Camera position X");
+        SceneRanges.Check(Camera.Y, -1_000_000, 1_000_000, "Camera position Y");
+        SceneRanges.Check(Camera.Z, -1_000_000, 1_000_000, "Camera position Z");
         Motion.Validate();
 
         if (Terrain.Grid is < StudioTerrain.MinimumGridSize or > StudioTerrain.MaximumGridSize)
@@ -62,6 +120,8 @@ public sealed record StudioScene
         if (Terrain.Material is null)
             throw new InvalidDataException("The terrain material is missing.");
         Terrain.Material.Validate();
+        Terrain.Foliage?.Validate();
+        Terrain.ReliefMap?.Validate();
         if (HasOcean)
             Ocean.Validate();
 
@@ -82,6 +142,14 @@ public sealed record StudioScene
 
 public sealed record StudioCamera
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FreeMovement { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public float X { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public float Y { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public float Z { get; set; }
     public float Yaw { get; set; } = 25;
     public float Pitch { get; set; } = 31;
     public float Roll { get; set; }
@@ -115,6 +183,10 @@ public sealed record StudioTerrain
     public int SnowColor { get; set; } = unchecked((int)0xffe2eaf2);
     public int WaterColor { get; set; } = unchecked((int)0xc82c8495);
     public StudioTerrainMaterial Material { get; set; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StudioTerrainFoliage? Foliage { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StudioTerrainReliefMap? ReliefMap { get; set; }
 }
 
 public sealed record StudioModel

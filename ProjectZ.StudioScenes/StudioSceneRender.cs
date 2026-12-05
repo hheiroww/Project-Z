@@ -18,6 +18,7 @@ public sealed class StudioSceneRender : IDisposable
     private bool _readbackUnavailable;
     private nint _unsupportedDevice;
     private StudioTerrain? _lastTerrain;
+    private readonly TerrainMaterialAssets _terrainAssets;
     private const float TerrainTileSide = 4;
     private const int MaximumResidentTiles = 144;
     private readonly LinkedList<TerrainGeometry> _terrain = new();
@@ -26,16 +27,24 @@ public sealed class StudioSceneRender : IDisposable
     private int[] _landIndices = [];
     private int[] _waterIndices = [];
     private int _waterGrid;
+    private bool _highQualityTerrainMaterial;
     private Matrix4x4 _visibleCamera;
     private TerrainFog _visibleFog;
     private bool _visibleTerrainValid;
     private bool _disposed;
 
-    public StudioSceneRender(StudioScene scene, string? modelPath = null)
+    public StudioSceneRender(StudioScene scene, string? modelPath = null) : this(scene, modelPath, null)
+    {
+    }
+
+    public StudioSceneRender(StudioScene scene, string? modelPath, string? sceneDirectory, string? terrainMaterialsDirectory = null)
     {
         ArgumentNullException.ThrowIfNull(scene);
         scene.Validate();
         _original = scene.Copy();
+        _terrainAssets = new TerrainMaterialAssets(sceneDirectory, terrainMaterialsDirectory);
+        if (scene.HasTerrain)
+            _terrainAssets.Prepare(scene.Terrain);
         if (scene.HasModel)
         {
             if (string.IsNullOrWhiteSpace(modelPath))
@@ -124,14 +133,21 @@ public sealed class StudioSceneRender : IDisposable
     /// False indicates pending shader compilation, unavailable GPU support, or a non-ocean scene.
     /// </remarks>
     public bool TryRenderOceanTexture(nint device, nint immediateContext, int width, int height, double seconds,
-        StudioSignal signal, StudioClock clock, bool highQuality, out nint texture)
+        StudioSignal signal, StudioClock clock, bool highQuality, out nint texture) =>
+        TryRenderOceanTexture(device, immediateContext, width, height, seconds, signal, clock, highQuality, null, out texture);
+
+    /// <summary>Draws the ocean with the current frame's authored settings on the same host resources.</summary>
+    public bool TryRenderOceanTexture(nint device, nint immediateContext, int width, int height, double seconds,
+        StudioSignal signal, StudioClock clock, bool highQuality, StudioScene? settings, out nint texture)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         texture = 0;
         LastOceanFrameUsedGpu = false;
         seconds = ValidateFrame(width, height, seconds);
-        if (!_original.HasOcean || device == 0 || immediateContext == 0 || device == _unsupportedDevice)
+        var scene = settings ?? _original;
+        if (!scene.HasOcean || device == 0 || immediateContext == 0 || device == _unsupportedDevice)
             return false;
+        settings?.Validate();
         var program = ReadyOceanShader(highQuality);
         if (program is null)
             return false;
@@ -144,8 +160,8 @@ public sealed class StudioSceneRender : IDisposable
                 _oceanOnHost = null;
                 _oceanOnHost = StudioOceanGpu.Attach(device, immediateContext, program);
             }
-            var pose = _original.Motion.Sample(_original.Camera, seconds, clock);
-            texture = _oceanOnHost.Draw(width, height, seconds, _original, pose, Normalize(signal), highQuality);
+            var pose = scene.Motion.Sample(scene.Camera, seconds, clock);
+            texture = _oceanOnHost.Draw(width, height, seconds, scene, pose, Normalize(signal), highQuality);
             return LastOceanFrameUsedGpu = texture != 0;
         }
         catch (Exception failure) when (GpuUnavailable(failure))
@@ -238,12 +254,24 @@ public sealed class StudioSceneRender : IDisposable
         _landIndices = [];
         _waterIndices = [];
         _lastTerrain = null;
+        _terrainAssets.Invalidate();
+    }
+
+    /// <summary>Reloads terrain texture and relief images on the next render after an external edit.</summary>
+    public void InvalidateTerrainAssets()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _terrainAssets.Invalidate();
+        _lastTerrain = null;
+        ClearTerrain();
     }
 
     private void SetTerrainSettings(StudioTerrain settings, bool highQuality)
     {
         var waterGrid = settings.ShowWater ? TerrainGeometry.WaterGrid(settings, highQuality) : 0;
-        if (_lastTerrain == settings && _waterGrid == waterGrid) return;
+        if (_lastTerrain == settings && _waterGrid == waterGrid && _highQualityTerrainMaterial == highQuality) return;
+        _terrainAssets.Prepare(settings, highQuality);
+        _highQualityTerrainMaterial = highQuality;
         _waterGrid = waterGrid;
         ClearTerrain();
         _lastTerrain = settings with { Material = settings.Material with { } };
@@ -290,7 +318,7 @@ public sealed class StudioSceneRender : IDisposable
             _terrain.RemoveLast();
         }
 
-        var geometry = new TerrainGeometry(_lastTerrain!, region, _landIndices, _waterIndices, _waterGrid);
+        var geometry = new TerrainGeometry(_lastTerrain!, region, _landIndices, _waterIndices, _waterGrid, _terrainAssets, _highQualityTerrainMaterial);
         _terrainByRegion.Add(region, _terrain.AddFirst(geometry));
         return geometry;
     }
@@ -308,7 +336,9 @@ public sealed class StudioSceneRender : IDisposable
         var minimum = TileAt(fog.Eye.X - radius, fog.Eye.Y - radius);
         var maximum = TileAt(fog.Eye.X + radius, fog.Eye.Y + radius);
         var y0 = -.42f * relief * 1.45f - .04f;
-        var y1 = .58f * relief * 1.45f + .04f;
+        var foliageHeight = _lastTerrain?.Foliage is { Enabled: true } foliage
+            ? Math.Max(.42f * foliage.TreeSize, Math.Max(.14f * foliage.RockSize, .06f * foliage.GrassHeight)) : 0;
+        var y1 = .58f * relief * 1.45f + .04f + foliageHeight;
         for (var z = minimum.Z; z <= maximum.Z; z += TerrainTileSide)
         for (var x = minimum.X; x <= maximum.X; x += TerrainTileSide)
         {
@@ -357,12 +387,23 @@ public sealed class StudioSceneRender : IDisposable
         var target = new Vector3(pose.X, pose.Y + (terrainRelief.HasValue ? -.08f : 0), pose.Z);
         var unit = new Vector3(MathF.Sin(yaw) * MathF.Cos(pitch), MathF.Sin(pitch), MathF.Cos(yaw) * MathF.Cos(pitch));
         var framing = terrainRelief is { } relief ? 5.05f + Math.Max(0, relief - .65f) * .65f : 3.05f;
-        var distance = framing / camera.Zoom / Math.Clamp(aspect, .18f, 1f);
-        var eye = target + unit * distance;
         var roll = Quaternion.CreateFromAxisAngle(-unit, camera.Roll * degrees);
         var up = Vector3.Transform(Vector3.UnitY, roll);
+        var fieldOfView = camera.FieldOfView * degrees;
+        if (camera.FreeMovement)
+        {
+            var position = new Vector3(pose.X, pose.Y, pose.Z);
+            var direction = Matrix4x4.CreateLookAt(Vector3.Zero, -unit, up);
+            var freeView = Matrix4x4.CreateTranslation(-position) * direction;
+            var freeFieldOfView = 2 * MathF.Atan(MathF.Tan(fieldOfView / 2) / camera.Zoom);
+            var freeProjection = Matrix4x4.CreatePerspectiveFieldOfView(freeFieldOfView, aspect, .05f, 4096);
+            return new SceneCamera(freeView * freeProjection, position, framing);
+        }
+
+        var distance = framing / camera.Zoom / Math.Clamp(aspect, .18f, 1f);
+        var eye = target + unit * distance;
         var view = Matrix4x4.CreateLookAt(eye, target, up);
-        var projection = Matrix4x4.CreatePerspectiveFieldOfView(camera.FieldOfView * degrees, aspect, .05f, Math.Max(80, distance * 2.5f + 32));
+        var projection = Matrix4x4.CreatePerspectiveFieldOfView(fieldOfView, aspect, .05f, Math.Max(80, distance * 2.5f + 32));
         return new SceneCamera(view * projection, eye, distance);
     }
     private static float Unit(float number) => float.IsFinite(number) ? Math.Clamp(number, 0, 1) : 0;

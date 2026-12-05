@@ -49,6 +49,27 @@ internal static class StudioOceanGpuSmoke
         Require(Difference(original, renderer.CopyFrame(192, 108, time, nextSeed), mask) > 4000, "Re-seeding did not regenerate the wave field.");
         Require(renderer.LastOceanFrameUsedGpu, "An ocean regression silently fell back to software.");
 
+        var stillWater = scene with { Ocean = scene.Ocean with { Depth = 4, WaveScale = 0, Foam = 0, SunIntensity = .5f } };
+        var deepWater = stillWater with { Ocean = stillWater.Ocean with { Depth = 70 } };
+        var shallow = renderer.CopyFrame(192, 108, time, stillWater);
+        var deep = renderer.CopyFrame(192, 108, time, deepWater);
+        Require(Difference(shallow, deep, mask) > 4000, "An optical depth change did not affect the flat water column.");
+        Require(shallow.Zip(deep).Zip(mask).All(pair => pair.Second != 0 || pair.First.First == pair.First.Second),
+            "Optical depth changed the sky.");
+
+        var storm = StudioScene.CreateOcean();
+        storm.Ocean.WindSpeed = 21;
+        storm.Ocean.WaveScale = 1.45f;
+        storm.Ocean.Choppiness = 2.2f;
+        storm.Ocean.Foam = 2;
+        storm.Ocean.Spray = 2;
+        var withoutSpray = storm with { Ocean = storm.Ocean with { Spray = 0 } };
+        // The same wave field is used for both settings, so any pixel difference is a particle.
+        var spray = renderer.CopyFrame(640, 360, time, storm);
+        var flatSpray = renderer.CopyFrame(640, 360, time, withoutSpray);
+        Require(spray.Zip(flatSpray).Count(pair => pair.First != pair.Second) > 12,
+            "Breaking crests did not generate any visible ballistic spray.");
+
         using var device = new Device(DriverType.Hardware, DeviceCreationFlags.BgraSupport, FeatureLevel.Level_11_0);
         using var context = device.ImmediateContext;
         using var external = new StudioSceneRender(scene);
@@ -63,24 +84,24 @@ internal static class StudioOceanGpuSmoke
         Require(external.TryRenderOceanTexture(device.NativePointer, context.NativePointer, 320, 180, time + .1,
             default, default, false, out var again) && address == again, "Same-size playback did not reuse the host texture.");
 
-        var widths = new[] { 640, 1280 };
+        var cinematic = StudioScene.CreateOcean();
+        var widths = new[] { 640, 960, 1280, 1920 };
         foreach (int width in widths)
         {
             int height = width * 9 / 16;
             for (var warmup = 4; warmup > 0; warmup--)
-                renderer.Render(width, height, time - warmup / 30d);
+                renderer.Render(width, height, time - warmup / 60d, cinematic);
             var milliseconds = new double[32];
             for (int frame = 0; frame < milliseconds.Length; frame++)
             {
                 long start = Stopwatch.GetTimestamp();
-                renderer.Render(width, height, time + frame / 30d);
+                renderer.Render(width, height, time + frame / 60d, cinematic);
                 milliseconds[frame] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             }
             Array.Sort(milliseconds);
             Console.WriteLine($"GPU ocean {width}×{height}, including BGRA readback, p50 {milliseconds[15]:F2} ms, p95 {milliseconds[30]:F2} ms.");
         }
-        var image = renderer.Render(imageWidth, imageHeight, time, scene,
-            new StudioSignal(Bass: .38f, Beat: .44f), default, highQuality: true).ToArray();
+        var image = renderer.Render(imageWidth, imageHeight, time, cinematic, default, default, highQuality: true).ToArray();
         Require(renderer.LastOceanFrameUsedGpu, "Capture quality did not run on the hardware ocean.");
         Console.WriteLine("PASS on-device 2D inverse FFT, host-owned texture reuse, audio, sky alpha, resolution, repeat, seek and reseed.");
         return image;

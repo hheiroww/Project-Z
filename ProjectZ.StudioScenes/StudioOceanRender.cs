@@ -6,8 +6,11 @@ namespace ProjectZ.StudioScenes;
 internal sealed class StudioOceanRender
 {
     private static readonly Vector3 Up = Vector3.UnitY;
-    private static readonly Vector3 FoamColor = new(.79f, .87f, .92f);
-    private static readonly Vector3 DeepWater = new(.006f, .050f, .076f);
+    private const float AirToWater = 1f / 1.333f;
+    private static readonly Vector3 Extinction = new(.390f, .115f, .068f);
+    private static readonly Vector3 Scattering = new(.013f, .023f, .027f);
+    private static readonly Vector3 AmbientLight = new(.14f, .19f, .18f);
+    private readonly record struct Tints(Vector3 Water, Vector3 Foam, Vector3 Sand, Vector3 Sun);
     private readonly SpectralOcean _waves = new();
     private int[] _pixels = [];
 
@@ -15,6 +18,8 @@ internal sealed class StudioOceanRender
         StudioCameraPose pose, StudioSignal signal, bool highQuality)
     {
         var ocean = scene.Ocean;
+        var tints = new Tints(StudioOceanGpu.Linear(ocean.WaterColor), StudioOceanGpu.Linear(ocean.FoamColor),
+            StudioOceanGpu.Linear(ocean.SandColor), StudioOceanGpu.Linear(ocean.SunColor));
         _waves.Update(ocean, seconds, signal, highQuality);
         if (_pixels.Length != checked(width * height))
             _pixels = new int[width * height];
@@ -28,13 +33,16 @@ internal sealed class StudioOceanRender
         var scale = MathF.Tan(Radians(pose.Camera.FieldOfView) / 2) / pose.Camera.Zoom;
         var horizontal = (right * cr + up * sr) * scale * width / height;
         var vertical = (up * cr - right * sr) * scale;
-        var eye = new Vector3(pose.X, MathF.Max(.35f, ocean.EyeHeight + pose.Y), pose.Z);
+        var eye = new Vector3(pose.X, pose.OceanHeight(ocean.EyeHeight), pose.Z);
         var (ss, cs) = MathF.SinCos(Radians(ocean.SunElevation));
         var (sa, ca) = MathF.SinCos(Radians(ocean.SunAzimuth));
         var sun = new Vector3(-sa * cs, ss, -ca * cs);
-        var sky = new OceanSky(scene.Sky, ocean, sun);
+        var sunInWater = RefractIntoWater(-sun, Up, sun.Y);
+        var daylight = Smooth(-.025f, .11f, sun.Y) * ocean.SunIntensity;
+        var sunlight = tints.Sun * (.34f * daylight * Math.Clamp(sun.Y * 4, 0, 1)
+            * (1 - DielectricFresnel(MathF.Abs(sun.Y), MathF.Max(.14f, -sunInWater.Y))));
+        var sky = new OceanSky(scene.Sky, ocean, sun, tints.Sun);
         var footprint = 2 * scale / height;
-        var roughness = ocean.Roughness;
         var workers = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount - 1, 1, 12) };
         Parallel.For(0, height, workers, y =>
         {
@@ -43,7 +51,7 @@ internal sealed class StudioOceanRender
             {
                 var ray = Vector3.Normalize(row + horizontal * (2 * (x + .5f) / width - 1));
                 var light = ray.Y < -.0008f
-                    ? ShadeWater(ray, eye, sun, sky, footprint, roughness, ocean.Haze, ocean.SunIntensity, highQuality)
+                    ? ShadeWater(ray, eye, sun, sunInWater, sunlight, daylight, sky, footprint, ocean, tints, highQuality)
                     : sky.Color(ray, clouds: true);
                 _pixels[y * width + x] = ray.Y >= -.0008f && !scene.Sky.Enabled ? 0 : ToBgra(light);
             }
@@ -51,8 +59,8 @@ internal sealed class StudioOceanRender
         return _pixels;
     }
 
-    private Vector3 ShadeWater(Vector3 ray, Vector3 eye, Vector3 sun, OceanSky sky, float pixelAngle,
-        float roughness, float haze, float sunIntensity, bool highQuality)
+    private Vector3 ShadeWater(Vector3 ray, Vector3 eye, Vector3 sun, Vector3 sunInWater, Vector3 sunlight, float daylight,
+        OceanSky sky, float pixelAngle, StudioOcean ocean, Tints tints, bool highQuality)
     {
         float fall = -ray.Y;
         float planeHit = MathF.Min(3800, eye.Y / fall);
@@ -78,6 +86,11 @@ internal sealed class StudioOceanRender
             wave = _waves.Sample(hit.X - .59f * wave.Displacement.X, hit.Z - .59f * wave.Displacement.Z, footprint);
         var normal = Vector3.Normalize(Vector3.Lerp(Up, wave.Normal, 1 - .24f * Smooth(.16f, 1.8f, footprint)));
         var view = -ray;
+        var facing = Vector3.Dot(normal, view);
+        if (facing < .002f)
+            normal = Vector3.Normalize(Vector3.Lerp(normal, Up, Math.Clamp((.002f - facing) / (fall - facing + .0001f), 0, 1)));
+        var incidentCosine = Math.Clamp(Vector3.Dot(normal, view), 0, 1);
+        var refraction = RefractIntoWater(ray, normal, Vector3.Dot(normal, view));
         var reflected = Vector3.Reflect(ray, normal);
         var foam = Math.Clamp(wave.Foam, 0, 1);
         var foamCoverage = Smooth(.29f, .88f, foam) * Smooth(-.15f, .37f, wave.Height + foam * .32f);
@@ -87,8 +100,8 @@ internal sealed class StudioOceanRender
             var bubbles = .70f * Noise(frothPoint * 2.9f) + .30f * Noise(frothPoint * 8.4f);
             foamCoverage *= Lerp(.50f + .48f * Smooth(.20f, .74f, bubbles), .72f, Smooth(.07f, 1.25f, footprint));
         }
-        var surfaceRoughness = Math.Clamp(roughness + .14f * foam + .062f * Smooth(32, 420, distance), .025f, .90f);
-        var fresnel = Fresnel(Vector3.Dot(normal, view), surfaceRoughness);
+        var surfaceRoughness = Math.Clamp(ocean.Roughness + .14f * foam + .062f * Smooth(32, 420, distance), .025f, .90f);
+        var fresnel = DielectricFresnel(incidentCosine, Math.Clamp(-Vector3.Dot(normal, refraction), 0, 1));
 
         // Water/FFTWater.shader by Garrett Gunnell, MIT. Modified for Project-Z.
         // The companion spectral field supplies displacement, slope and determinant-derived foam.
@@ -100,18 +113,62 @@ internal sealed class StudioOceanRender
             + SmithBeckmann(diffuseLight, surfaceRoughness));
         var highlight = MathF.Min(10, specularFresnel * masking * Beckmann(Vector3.Dot(normal, halfway), surfaceRoughness)
             * diffuseLight / (4 * MathF.Max(.015f, sun.Y))) * Smooth(-.03f, .10f, sun.Y);
-        var sunWhite = new Vector3(1f, .91f, .77f);
-        var crest = MathF.Max(0, wave.Height);
-        var backlight = MathF.Pow(MathF.Max(0, Vector3.Dot(-view, sun)), 4);
-        var transmitted = DeepWater * (.42f + .66f * diffuseLight)
-            + new Vector3(.017f, .081f, .101f) * (crest / (1 + crest) * (.45f + .64f * backlight));
-        var reflection = sky.Color(reflected, clouds: highQuality && footprint < .56f) * new Vector3(.56f, .77f, .90f);
-        transmitted *= .73f + .33f * Smooth(-.45f, .47f, wave.Height);
-        var water = transmitted * (1 - fresnel) + reflection * fresnel + sunWhite * (highlight * 1.75f * sunIntensity);
-        water = Vector3.Lerp(water, FoamColor * (.37f + .57f * diffuseLight), foamCoverage * .93f);
-        float fog = 1 - MathF.Exp(-distance * .00308f * haze);
+        var transmitted = TransmittedLight(hit, wave.Height, foam, refraction, sunInWater, sunlight, daylight, ocean.Depth, footprint, tints);
+        var reflection = sky.Color(new Vector3(reflected.X, MathF.Abs(reflected.Y), reflected.Z), clouds: highQuality && footprint < .56f);
+        var water = transmitted * (1 - fresnel) + reflection * fresnel + tints.Sun * (highlight * 1.75f * ocean.SunIntensity);
+        water = Vector3.Lerp(water, tints.Foam * (.76f + .34f * diffuseLight), foamCoverage * .93f);
+        float fog = 1 - MathF.Exp(-distance * .00308f * ocean.Haze);
         return Vector3.Lerp(water, sky.Color(ray, clouds: false), fog);
     }
+
+    private static Vector3 RefractIntoWater(Vector3 incident, Vector3 normal, float cosine)
+    {
+        var refractedCosine = MathF.Sqrt(MathF.Max(0, 1 - AirToWater * AirToWater * (1 - cosine * cosine)));
+        return AirToWater * incident + (AirToWater * cosine - refractedCosine) * normal;
+    }
+
+    private static float DielectricFresnel(float incidentCosine, float refractedCosine)
+    {
+        var perpendicular = (AirToWater * incidentCosine - refractedCosine) / (AirToWater * incidentCosine + refractedCosine);
+        var parallel = (incidentCosine - AirToWater * refractedCosine) / (incidentCosine + AirToWater * refractedCosine);
+        return .5f * (perpendicular * perpendicular + parallel * parallel);
+    }
+
+    private static Vector3 TransmittedLight(Vector3 hit, float waveHeight, float foam, Vector3 refracted,
+        Vector3 sunInWater, Vector3 sunlight, float daylight, float meanDepth, float footprint, Tints tints)
+    {
+        var depth = MathF.Max(.12f, meanDepth + waveHeight);
+        var viewDown = MathF.Max(.14f, -refracted.Y);
+        var sunDown = MathF.Max(.14f, -sunInWater.Y);
+        var path = depth / viewDown;
+        // At each point on the view ray, sunlight travels a second slanted path into the water.
+        var sunExtinction = Extinction * (1 + viewDown / sunDown);
+        var cosine = Math.Clamp(Vector3.Dot(refracted, -sunInWater), -1, 1);
+        const float anisotropy = .76f;
+        var phaseBase = 1 + anisotropy * anisotropy - 2 * anisotropy * cosine;
+        var phase = MathF.Min(3, (1 - anisotropy * anisotropy) / (phaseBase * MathF.Sqrt(phaseBase)));
+        var ambientTransmission = Transmission(Extinction, path);
+        var sunTransmission = Transmission(sunExtinction, path);
+        var ambient = AmbientLight * Scattering * ((Vector3.One - ambientTransmission) / Extinction);
+        var direct = sunlight * Scattering * ((Vector3.One - sunTransmission) / sunExtinction) * (.35f + phase);
+
+        // Breaking crests entrain bubbles into a shallow layer with more scattering than clear water.
+        var aeration = foam * Smooth(.03f, .85f, waveHeight) * (1 - Smooth(.40f, 1.50f, footprint));
+        var bubbles = new Vector3(.032f, .075f, .092f) * (aeration * (.30f + daylight * (.22f + .38f * phase)));
+
+        var bottom = Vector3.Zero;
+        var bedVisibility = 1 - Smooth(8, 32, meanDepth);
+        if (bedVisibility > 0)
+        {
+            var bed = new Vector2(hit.X, hit.Z) + new Vector2(refracted.X, refracted.Z) * path;
+            var sand = tints.Sand * Lerp(.74f, 1.23f, Noise(bed * .22f));
+            bottom = sand * sunTransmission * (new Vector3(.16f) + sunlight * 1.8f) * bedVisibility;
+        }
+        return tints.Water * (ambient + direct + bubbles) + bottom;
+    }
+
+    private static Vector3 Transmission(Vector3 extinction, float distance) =>
+        new(MathF.Exp(-extinction.X * distance), MathF.Exp(-extinction.Y * distance), MathF.Exp(-extinction.Z * distance));
 
     private static float Fresnel(float normalDotEye, float roughness)
     {
@@ -144,14 +201,16 @@ internal sealed class StudioOceanRender
         private readonly Vector3 _horizon;
         private readonly Vector3 _zenith;
         private readonly Vector3 _sun;
+        private readonly Vector3 _sunTint;
         private readonly float _coverage;
         private readonly float _sunIntensity;
 
-        public OceanSky(StudioSky settings, StudioOcean ocean, Vector3 sun)
+        public OceanSky(StudioSky settings, StudioOcean ocean, Vector3 sun, Vector3 sunTint)
         {
             _horizon = Linear(settings.HorizonColor);
             _zenith = Linear(settings.TopColor);
             _sun = sun;
+            _sunTint = sunTint;
             _coverage = ocean.CloudCoverage;
             _sunIntensity = ocean.SunIntensity;
         }
@@ -173,7 +232,7 @@ internal sealed class StudioOceanRender
             float sunFacing = Math.Clamp(Vector3.Dot(ray, _sun), 0, 1);
             var haze = MathF.Pow(sunFacing, 38) * .21f;
             var disk = Smooth(.99925f, .99984f, sunFacing);
-            return color + new Vector3(1f, .86f, .69f) * ((haze + disk * 2.85f) * _sunIntensity);
+            return color + _sunTint * ((haze + disk * 2.85f) * _sunIntensity);
         }
     }
 

@@ -35,7 +35,9 @@ public static class StudioSceneFile
         {
             new JsonStringEnumConverter<StudioSceneKind>(JsonNamingPolicy.CamelCase, allowIntegerValues: false),
             new JsonStringEnumConverter<StudioCameraMode>(JsonNamingPolicy.CamelCase, allowIntegerValues: false),
-            new JsonStringEnumConverter<StudioBeatGrid>(JsonNamingPolicy.CamelCase, allowIntegerValues: false)
+            new JsonStringEnumConverter<StudioBeatGrid>(JsonNamingPolicy.CamelCase, allowIntegerValues: false),
+            new JsonStringEnumConverter<StudioTerrainTexturePreset>(JsonNamingPolicy.CamelCase, allowIntegerValues: false),
+            new JsonStringEnumConverter<StudioTerrainTreeSpecies>(JsonNamingPolicy.CamelCase, allowIntegerValues: false)
         },
         IgnoreReadOnlyProperties = true
     };
@@ -90,6 +92,15 @@ public static class StudioSceneFile
         if (scene.HasModel)
             _ = ResolveModelPath(manifestPath, scene);
         var destination = Path.GetFullPath(manifestPath);
+        if (scene.HasTerrain)
+        {
+            if (scene.Terrain.ReliefMap is { } relief)
+                _ = ResolveTerrainTexture(Path.GetDirectoryName(destination)!, relief.Image);
+            foreach (var layer in Enum.GetValues<StudioTerrainTextureLayer>())
+            foreach (var channel in Enum.GetValues<StudioTerrainTextureChannel>())
+                if (scene.Terrain.Material.GetTextures(layer)?.Get(channel) is { } path)
+                    _ = ResolveTerrainTexture(Path.GetDirectoryName(destination)!, path);
+        }
         var temporary = Path.Combine(Path.GetDirectoryName(destination)!, $".pzscene-{Guid.NewGuid():N}.tmp");
         try
         {
@@ -126,19 +137,83 @@ public static class StudioSceneFile
         return relative.Replace('\\', '/');
     }
 
-    private static void CheckModelFile(string directory, string file)
+    public static string MakeTerrainTextureRelative(string sceneDirectory, string texturePath)
+    {
+        var relative = Path.GetRelativePath(Path.GetFullPath(sceneDirectory), Path.GetFullPath(texturePath));
+        _ = ResolveTerrainTexture(sceneDirectory, relative);
+        return relative.Replace('\\', '/');
+    }
+
+    internal static string MakeTerrainOutputRelative(string sceneDirectory, string texturePath)
+    {
+        var directory = Path.GetFullPath(sceneDirectory);
+        var candidate = Path.GetFullPath(texturePath);
+        var relative = Path.GetRelativePath(directory, candidate);
+        CheckRelativeTerrainTexture(relative);
+        CheckAssetPath(directory, Path.GetDirectoryName(candidate)!, "terrain texture");
+        return relative.Replace('\\', '/');
+    }
+
+    /// <summary>Rewrites terrain image references when all selected assets are already inside the destination folder.</summary>
+    public static void RebaseTerrainTextures(StudioScene scene, string oldDirectory, string newDirectory)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        var material = scene.Terrain.Material with { };
+        var nextRelief = scene.Terrain.ReliefMap;
+        if (nextRelief is not null)
+            nextRelief = nextRelief with { Image = Rebase(nextRelief.Image) };
+        foreach (var layer in Enum.GetValues<StudioTerrainTextureLayer>())
+        {
+            if (material.GetTextures(layer) is not { } maps) continue;
+            foreach (var channel in Enum.GetValues<StudioTerrainTextureChannel>())
+                if (maps.Get(channel) is { } input) maps = maps.With(channel, Rebase(input));
+            material.SetTextures(layer, maps);
+        }
+        scene.Terrain.Material = material;
+        scene.Terrain.ReliefMap = nextRelief;
+
+        string Rebase(string path) => MakeTerrainTextureRelative(newDirectory, ResolveTerrainTexture(oldDirectory, path));
+    }
+
+    internal static string ResolveTerrainTexture(string sceneDirectory, string relative)
+    {
+        CheckRelativeTerrainTexture(relative);
+        var directory = Path.GetFullPath(sceneDirectory);
+        var candidate = Path.GetFullPath(Path.Combine(directory, relative));
+        CheckRelativeTerrainTexture(Path.GetRelativePath(directory, candidate));
+        CheckAssetFile(directory, candidate, "terrain texture");
+        return candidate;
+    }
+
+    internal static readonly string[] TerrainImageExtensions = [".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"];
+
+    internal static void CheckRelativeTerrainTexture(string relative)
+    {
+        if (!IsPortableRelative(relative) || !TerrainImageExtensions.Contains(Path.GetExtension(relative), StringComparer.OrdinalIgnoreCase))
+            throw new InvalidDataException("Place the PNG, JPEG, TIFF or BMP terrain texture in the scene's folder or a subfolder.");
+    }
+
+    private static void CheckModelFile(string directory, string file) => CheckAssetFile(directory, file, "model");
+
+    private static void CheckAssetFile(string directory, string file, string label)
+    {
+        CheckAssetPath(directory, file, label);
+        if (!File.Exists(file))
+            throw new FileNotFoundException($"The scene {label} was not found.", file);
+    }
+
+    private static void CheckAssetPath(string directory, string file, string label)
     {
         var relative = Path.GetRelativePath(directory, file);
+        if (relative == ".") return;
         var path = directory;
         foreach (var component in relative.Split(Path.DirectorySeparatorChar))
         {
             path = Path.Combine(path, component);
             var attributes = File.GetAttributes(path);
             if ((attributes & FileAttributes.ReparsePoint) != 0)
-                throw new InvalidDataException("The scene model path cannot use symbolic links or junctions.");
+                throw new InvalidDataException($"The scene {label} path cannot use symbolic links or junctions.");
         }
-        if (!File.Exists(file))
-            throw new FileNotFoundException("The scene model was not found.", file);
     }
 
     private static void ValidatePortable(StudioScene scene)
@@ -150,13 +225,16 @@ public static class StudioSceneFile
 
     private static void CheckRelativeModel(string relative)
     {
-        if (string.IsNullOrWhiteSpace(relative) || relative.Length > 512 || Path.IsPathRooted(relative) ||
-            relative.Any(char.IsControl) || relative.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || relative.Contains(':') ||
-            relative.Split('/', '\\').Any(component => component is "" or "." or ".." ||
-                component.EndsWith('.') || component.EndsWith(' ')) ||
+        if (!IsPortableRelative(relative) ||
             !ModelImporter3D.SupportedFileExtensions.Contains(Path.GetExtension(relative), StringComparer.OrdinalIgnoreCase))
         {
             throw new InvalidDataException("Place a supported model next to the scene file or in a subfolder.");
         }
     }
+
+    private static bool IsPortableRelative(string relative) =>
+        !string.IsNullOrWhiteSpace(relative) && relative.Length <= 512 && !Path.IsPathRooted(relative) &&
+        !relative.Any(char.IsControl) && relative.IndexOfAny(Path.GetInvalidPathChars()) < 0 && !relative.Contains(':') &&
+        !relative.Split('/', '\\').Any(component => component is "" or "." or ".." ||
+            component.EndsWith('.') || component.EndsWith(' '));
 }

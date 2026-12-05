@@ -37,12 +37,44 @@ internal static class Program
                 SavePng(oceanImage, StudioOceanGpuSmoke.Run(width, height), width, height);
                 return 0;
             }
+            if (args is ["--terrain-materials", var terrainFixture] && Path.IsPathFullyQualified(terrainFixture))
+            {
+                TerrainMaterialSmoke.Run(terrainFixture);
+                return 0;
+            }
+            if (args.Length is 2 or 3 && args[0] == "--landscape-preview" && Path.IsPathFullyQualified(args[1]))
+            {
+                const int width = 1920, height = 1080;
+                var scene = new StudioScene
+                {
+                    Camera = new StudioCamera { Yaw = 21, Pitch = 17, Zoom = 1.09f, FieldOfView = 46,
+                        FreeMovement = true, X = 1.35f, Y = 1.09f, Z = 3.0f },
+                    Terrain = new StudioTerrain
+                    {
+                        Endless = true, Grid = 129, Frequency = 1.28f, Seed = 457, Relief = .75f, Ridge = .31f, WaterLevel = .23f,
+                        Material = new StudioTerrainMaterial { TextureResolution = 768, SandAltitude = .24f,
+                            GrassAltitude = .79f, RockSlope = .71f, Detail = new() },
+                        Foliage = new StudioTerrainFoliage { TreeDensity = .75f, TreeSize = .79f, GrassCoverage = .65f, RockDensity = .46f }
+                    },
+                    Sky = new StudioSky { Enabled = true, TopColor = unchecked((int)0xff174b7a), HorizonColor = unchecked((int)0xffbfccd3) }
+                };
+                using var renderer = new StudioSceneRender(scene, null, null, args.ElementAtOrDefault(2));
+                SavePng(args[1], renderer.Render(width, height, 0, null, default, default, true).ToArray(), width, height);
+                return 0;
+            }
+            if (args is ["--terrain-ui", var painterPreview, var painterAsset] &&
+                Path.IsPathFullyQualified(painterPreview) && Path.IsPathFullyQualified(painterAsset))
+            {
+                StudioUiSmoke.CheckTerrainPainter(painterPreview, painterAsset);
+                return 0;
+            }
             if (args.Length is < 1 or > 3 || args.Any(path => !Path.IsPathFullyQualified(path)))
                 throw new ArgumentException("Supply an absolute fixture directory and optional paths for terrain and Project-Z dialog PNGs.");
 
             CheckCameraMotion();
             CheckTerrain(args.ElementAtOrDefault(1));
             EndlessChunkSmoke.Run();
+            TerrainMaterialSmoke.Run(Path.Combine(args[0], "terrain-materials"));
             SpectralOceanSmoke.Run();
             var fixture = CheckSceneFile(args[0]);
             CheckImportedModel(fixture.Scene, fixture.ModelPath);
@@ -117,6 +149,34 @@ internal static class Program
         Require(!still.AsSpan().SequenceEqual(renderer.Render(160, 100, 0, clock: new StudioClock(100, 3))),
             "Explicit clock changes did not affect an endless terrain render.");
         Console.WriteLine("PASS quantized camera key replacement, continuous poses, host PPQ/tempo, loop seam, and scene exchange");
+
+        var freeScene = scene.Copy();
+        freeScene.SetFreeCamera(true);
+        freeScene.Motion = new();
+        freeScene.Camera.X = -2;
+        freeScene.Camera.Y = 3;
+        freeScene.Camera.Z = 5;
+        var freePose = freeScene.Motion.Sample(freeScene.Camera, 0);
+        Require(freePose is { X: -2, Y: 3, Z: 5 } && freePose.Camera.FreeMovement,
+            "The free camera did not use its authored eye position.");
+        var freeOriginal = renderer.CopyFrame(160, 100, 0, freeScene);
+        var turnedInPlace = freeScene with { Camera = freeScene.Camera with { Yaw = freeScene.Camera.Yaw + 35 } };
+        Require(turnedInPlace.Motion.Sample(turnedInPlace.Camera, 0) is { X: -2, Y: 3, Z: 5 } &&
+                !freeOriginal.AsSpan().SequenceEqual(renderer.Render(160, 100, 0, turnedInPlace)),
+            "Turning the free camera did not stay at the specified location and change its view.");
+        freeScene.Motion.Mode = StudioCameraMode.Keyframes;
+        freeScene.Motion.SetKey(new StudioCameraKeyframe { X = -2, Y = 3, Z = 5, Camera = freeScene.Camera with { } });
+        freeScene.Motion.SetKey(new StudioCameraKeyframe
+        {
+            Beat = 2, X = 2, Y = 5, Z = 1, Camera = freeScene.Camera with { Pitch = 18, Roll = 30, FieldOfView = 65 }
+        });
+        var freeRoundTrip = StudioSceneFile.Deserialize(StudioSceneFile.Serialize(freeScene));
+        var interpolated = freeRoundTrip.Motion.Sample(freeRoundTrip.Camera, 0, new StudioClock(120, 1));
+        Require(freeRoundTrip == freeScene && interpolated.Camera.FreeMovement &&
+            interpolated is { X: 0, Y: 4, Z: 3 } && interpolated.Camera.Roll == 15 &&
+            MathF.Abs(interpolated.Camera.FieldOfView - 55f) < .001f,
+            "The free camera did not save and interpolate position, roll and field of view.");
+        Console.WriteLine("PASS free camera position, in-place rotation, portable keys and interpolated lens");
     }
 
     private static void CheckTerrain(string? previewPath)

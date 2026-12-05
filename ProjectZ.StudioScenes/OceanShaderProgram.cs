@@ -6,7 +6,7 @@ namespace ProjectZ.StudioScenes;
 internal sealed class OceanShaderProgram
 {
     internal static readonly string[] Entries =
-        ["InitializeCS", "EvolveCS", "RowsCS", "ColumnsCS", "ResolveCS", "RenderCS"];
+        ["InitializeCS", "EvolveCS", "RowsCS", "ColumnsCS", "ResolveCS", "RenderCS", "SprayCS"];
 
     private static readonly Lazy<Task<byte[][]>> Compilation = new(() => Task.Run(Compile));
 

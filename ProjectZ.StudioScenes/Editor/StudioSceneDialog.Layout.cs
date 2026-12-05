@@ -27,6 +27,7 @@ public sealed partial class StudioSceneDialog
     private Rectangle _menuArea;
     private Point _pointer = new(-9000, -9000);
     private Point? _orbitMouse;
+    private bool _previewHasFocus;
     private string? _focus;
     private int _visibleRows;
     private MenuState? _popup;
@@ -387,6 +388,7 @@ public sealed partial class StudioSceneDialog
         var hit = _hits.LastOrDefault(item => item.Bounds.Contains(point));
         if (hit is not null)
         {
+            _previewHasFocus = false;
             _focus = hit.Id;
             hit.Press();
             InvalidateCanvas();
@@ -394,6 +396,9 @@ public sealed partial class StudioSceneDialog
         }
         if (_previewArea.Contains(point))
         {
+            _previewHasFocus = true;
+            _focus = null;
+            if (Scene.Camera.FreeMovement) BeginCameraNavigation();
             _orbitMouse = point;
             return true;
         }
@@ -440,7 +445,10 @@ public sealed partial class StudioSceneDialog
             _scrollRows[_page] -= Math.Sign(delta) * 3;
         else if (_previewArea.Contains(point))
         {
-            InputCamera.Zoom = Math.Clamp(InputCamera.Zoom * (delta > 0 ? 1.07f : 1f / 1.07f), .2f, 3);
+            if (Scene.Camera.FreeMovement)
+                MoveFreeCamera(.6f * Math.Sign(delta), 0, 0);
+            else
+                InputCamera.Zoom = Math.Clamp(InputCamera.Zoom * (delta > 0 ? 1.07f : 1f / 1.07f), .2f, 3);
             InvalidateCanvas(sceneChanged: true);
         }
         InvalidateCanvas();
@@ -498,6 +506,7 @@ public sealed partial class StudioSceneDialog
         }
         if (code == Keys.Tab)
         {
+            _previewHasFocus = false;
             var targets = _hits.Where(item => item.Focusable).ToArray();
             if (targets.Length == 0) return true;
             var index = Array.FindIndex(targets, item => item.Id == _focus);
@@ -505,6 +514,20 @@ public sealed partial class StudioSceneDialog
             _focus = targets[index < 0 ? backwards ? targets.Length - 1 : 0 : (index + (backwards ? targets.Length - 1 : 1)) % targets.Length].Id;
             InvalidateCanvas();
             return true;
+        }
+
+        if (_previewHasFocus && Scene.Camera.FreeMovement && (keys & (Keys.Control | Keys.Alt)) == 0)
+        {
+            var movement = (keys & Keys.Shift) != 0 ? 1.2f : .24f;
+            switch (code)
+            {
+                case Keys.W: MoveFreeCamera(movement, 0, 0); return true;
+                case Keys.S: MoveFreeCamera(-movement, 0, 0); return true;
+                case Keys.A: MoveFreeCamera(0, -movement, 0); return true;
+                case Keys.D: MoveFreeCamera(0, movement, 0); return true;
+                case Keys.Q: MoveFreeCamera(0, 0, -movement); return true;
+                case Keys.E: MoveFreeCamera(0, 0, movement); return true;
+            }
         }
 
         var focused = _hits.FirstOrDefault(item => item.Focusable && item.Id == _focus);

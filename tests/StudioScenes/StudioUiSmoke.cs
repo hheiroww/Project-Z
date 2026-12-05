@@ -157,6 +157,53 @@ internal static class StudioUiSmoke
         Check(textPixels > 15, "Project-Z vector text produced no readable glyph coverage.");
     }
 
+    internal static void CheckTerrainPainter(string screenshot, string paintedMap)
+    {
+        using var painter = new TerrainReliefPainter(null);
+        using var driver = new System.Windows.Forms.Timer { Interval = 220 };
+        Exception? failure = null;
+        driver.Tick += (_, _) =>
+        {
+            driver.Stop();
+            try
+            {
+                var canvas = painter.Controls.OfType<TerrainReliefCanvas>().Single();
+                var x = canvas.Width / 2;
+                var y = canvas.Height / 2;
+                canvas.BrushSize = 106;
+                Drag(canvas, x - 80, y + 38, x - 12, y - 55);
+                Check(canvas.CanUndo, "The native painter did not register the first drag.");
+                canvas.Undo();
+                Check(!canvas.CanUndo, "Undo did not restore the empty native painter.");
+                Drag(canvas, x - 76, y + 45, x - 10, y - 64);
+                Drag(canvas, x - 9, y - 62, x + 42, y + 20);
+                canvas.Mode = TerrainReliefBrushMode.Lower;
+                canvas.BrushSize = 58;
+                Drag(canvas, x + 59, y + 28, x + 119, y + 63);
+                using (var image = new Bitmap(painter.Width, painter.Height))
+                {
+                    painter.DrawToBitmap(image, new Rectangle(Point.Empty, painter.Size));
+                    image.Save(screenshot);
+                }
+                painter.SaveNewPng(paintedMap);
+                using var png = new Bitmap(paintedMap);
+                Check(png.Width == 512 && png.Height == 512 && png.GetPixel(0, 0).A == 0,
+                    "Native painting did not export a transparent 512×512 PNG.");
+                Check(Enumerable.Range(182, 148).Any(row => Enumerable.Range(176, 160).Any(column => png.GetPixel(column, row).A > 60)),
+                    "The saved native brush strokes have no visible opacity.");
+                painter.DialogResult = DialogResult.OK;
+            }
+            catch (Exception error)
+            {
+                failure = error;
+                painter.DialogResult = DialogResult.Cancel;
+            }
+        };
+        painter.Shown += (_, _) => driver.Start();
+        Check(painter.ShowDialog() == DialogResult.OK, failure?.ToString() ?? "The native painter test did not complete.");
+        Console.WriteLine("PASS desktop brush dragging, undo, transparent PNG export, and painter preview");
+    }
+
     private static void Click(Control target, int x, int y)
     {
         SendMessage(target.Handle, 0x0201, 1, PointWord(x, y));

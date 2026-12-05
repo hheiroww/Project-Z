@@ -11,6 +11,8 @@ internal sealed class TerrainGeometry
 {
     private readonly float[] _axis;
     private readonly StudioTerrain _settings;
+    private readonly TerrainMaterialAssets? _assets;
+    private readonly bool _highQualityMaterial;
     internal readonly TerrainRegion Region;
     // Water has lower-frequency waves than the land heightfield. Keep its animated pass bounded.
     private const int MaximumWaterGrid = 65;
@@ -28,6 +30,9 @@ internal sealed class TerrainGeometry
     internal readonly int[] WaterIndices;
     internal readonly TerrainWaterVertex[] WaterWaves;
     internal readonly MeshTexture? Material;
+    internal readonly bool BakedLighting;
+    internal readonly SceneVertex[] Foliage;
+    internal readonly int[] FoliageIndices;
 
     internal static int LandGrid(StudioTerrain settings) =>
         settings.Endless ? Math.Max(5, (settings.Grid - 1) / 4 + 1) : settings.Grid;
@@ -44,10 +49,12 @@ internal sealed class TerrainGeometry
     }
 
     internal TerrainGeometry(StudioTerrain settings, TerrainRegion region, int[] landIndices, int[] waterIndices,
-        int waterGrid)
+        int waterGrid, TerrainMaterialAssets? assets = null, bool highQualityMaterial = false)
     {
         _grid = LandGrid(settings);
         _settings = settings;
+        _assets = assets;
+        _highQualityMaterial = highQualityMaterial;
         Region = region;
         _axis = new float[_grid];
         for (var index = 0; index < _grid; index++)
@@ -102,7 +109,13 @@ internal sealed class TerrainGeometry
         }
 
         if (useTexture)
+        {
+            BakedLighting = surface.Detail is not null || assets?.HasLayers == true;
             Material = CreateMaterial(settings, low, high, snow);
+        }
+        (Foliage, FoliageIndices) = settings.Foliage is { Enabled: true } foliage
+            ? TerrainFoliage.Build(this, settings, foliage, detailed: false)
+            : ([], []);
 
         var waterHeight = WorldY(_waterLevel);
         if (settings.ShowWater && (!settings.Endless || WorldY(lowestAltitude) <= waterHeight + TerrainWaterFrame.MaximumDisplacement))
@@ -131,6 +144,18 @@ internal sealed class TerrainGeometry
             : Sample(_altitudes, AxisToUnit(offsetX), AxisToUnit(offsetZ));
         return WorldY(includeWater && Water.Length > 0 ? Math.Max(altitude, _waterLevel) : altitude);
     }
+
+    internal (float Altitude, float Slope, float Height) SurfaceAt(float x, float z)
+    {
+        var u = AxisToUnit(x - Region.X);
+        var v = AxisToUnit(z - Region.Z);
+        var altitude = Sample(_altitudes, u, v);
+        return (altitude, Sample(_slopes, u, v), WorldY(altitude));
+    }
+
+    internal (SceneVertex[] Vertices, int[] Indices) DetailedFoliage() => _settings.Foliage is { Enabled: true } foliage
+        ? TerrainFoliage.Build(this, _settings, foliage, detailed: true)
+        : ([], []);
 
     private SceneVertex[] CreateWater(int grid, float height, Vector4 waterColor)
     {
@@ -172,28 +197,35 @@ internal sealed class TerrainGeometry
     private MeshTexture CreateMaterial(StudioTerrain settings, Vector4 low, Vector4 high, Vector4 snow)
     {
         var surface = settings.Material;
-        var resolution = settings.Endless ? Math.Max(24, surface.TextureResolution / 4) : surface.TextureResolution;
+        var enhanced = _highQualityMaterial && _assets?.HasLayers == true;
+        var resolution = settings.Endless ? Math.Max(enhanced ? 128 : 24, surface.TextureResolution / 4)
+            : Math.Max(enhanced ? 1024 : 64, surface.TextureResolution);
         var texture = new int[checked(resolution * resolution)];
         var sand = StudioColor.Decode(surface.SandColor);
         var soil = StudioColor.Decode(surface.SoilColor);
         var grass = StudioColor.Decode(surface.GrassColor);
         var rock = StudioColor.Decode(surface.RockColor);
         var scale = (double)surface.TextureScale;
+        var detail = surface.Detail ?? new StudioTerrainSurfaceDetail();
         for (var row = 0; row < resolution; row++)
         for (var column = 0; column < resolution; column++)
         {
             // Neighboring chunks share the exact material samples along their common edge.
             var u = settings.Endless ? (float)column / (resolution - 1) : (column + .5f) / resolution;
             var v = settings.Endless ? (float)row / (resolution - 1) : (row + .5f) / resolution;
-            var x = (Region.X + Axis(u, Region.Extent)) * scale;
-            var z = (Region.Z + Axis(v, Region.Extent)) * scale;
+            var worldX = Region.X + Axis(u, Region.Extent);
+            var worldZ = Region.Z + Axis(v, Region.Extent);
+            var x = worldX * scale;
+            var z = worldZ * scale;
             var sampleHeight = Sample(_altitudes, u, v);
             var sampleSlope = Sample(_slopes, u, v);
 
             // Frequencies are measured in world space, not in viewport pixels or mesh cells.
             var patches = Noise(x * 3.7f + 7, z * 3.7f + 43, settings.Seed + 619);
             var grain = Noise(x * 32f - 21, z * 32f + 11, settings.Seed - 283);
-            var banding = .5f + .5f * (float)Math.Sin((sampleHeight * 2.1 + x * .39 - z * .65) * 45 + patches * 4);
+            var bend = Noise(x * .83 + z * .17, z * .53 - x * .27, settings.Seed + 421);
+            var vein = Noise(x * 4.2 + bend * 3.8, z * 2.7 + bend * 5.4, settings.Seed + 318);
+            var banding = Noise(x * 12 + vein * 6, z * 2.3 + bend * 4 + sampleHeight * 2.1, settings.Seed + 997);
             var altitude = sampleHeight + (patches - .5f) * .11f;
             var slope = sampleSlope + (patches - .5f) * .13f;
             var blend = surface.AltitudeBlend;
@@ -205,13 +237,48 @@ internal sealed class TerrainGeometry
             var rockMask = Math.Max(Smooth(surface.RockSlope - blend, surface.RockSlope + blend, slope),
                 Smooth(surface.GrassAltitude - .025f, surface.GrassAltitude + .22f, altitude) * (.54f + .46f * patches));
 
-            var terrain = Vector4.Lerp(Shade(soil, .79f + grain * .29f + patches * .08f),
-                Shade(grass, .74f + grain * .20f + patches * .19f), meadow);
-            terrain = Vector4.Lerp(terrain, Shade(sand, .90f + grain * .21f), coast);
-            terrain = Vector4.Lerp(terrain, Shade(rock, .69f + banding * .25f + grain * .18f), rockMask);
-            terrain = Vector4.Lerp(BaseColor(low, high, sampleHeight, sampleSlope), terrain, surface.TextureStrength);
             var ice = SnowCover(surface, altitude, slope);
-            terrain = Vector4.Lerp(terrain, Shade(snow, .88f + .15f * grain), ice);
+            var soilColor = Shade(soil, .79f + grain * .29f + patches * .08f);
+            var grassColor = Shade(grass, .74f + grain * .20f + patches * .19f);
+            var sandColor = Shade(sand, .90f + grain * .21f);
+            var rockColor = Shade(rock, .69f + banding * .25f + grain * .18f);
+            var snowColor = Shade(snow, .88f + .15f * grain);
+            var baseColor = BaseColor(low, high, sampleHeight, sampleSlope);
+            Vector4 terrain;
+            if (BakedLighting)
+            {
+                const float derivative = .009f;
+                var west = Sample(_altitudes, Math.Max(0, u - derivative), v);
+                var east = Sample(_altitudes, Math.Min(1, u + derivative), v);
+                var north = Sample(_altitudes, u, Math.Max(0, v - derivative));
+                var south = Sample(_altitudes, u, Math.Min(1, v + derivative));
+                if (settings.Endless && (u < derivative || v < derivative || u > 1 - derivative || v > 1 - derivative))
+                {
+                    var distance = derivative * Region.Extent * 2;
+                    west = Height(settings, worldX - distance, worldZ);
+                    east = Height(settings, worldX + distance, worldZ);
+                    north = Height(settings, worldX, worldZ - distance);
+                    south = Height(settings, worldX, worldZ + distance);
+                }
+                var slopeScale = _relief / (4 * derivative * Region.Extent);
+                var context = new TerrainSurfaceSample(new Vector2(worldX, worldZ), new Vector2(west - east, north - south) * slopeScale,
+                    scale, settings.Seed, detail, _assets);
+                var cover = (1 - rockMask) * (1 - ice);
+                context.Add(StudioTerrainTextureLayer.Soil, soilColor, (1 - meadow) * (1 - coast) * cover);
+                context.Add(StudioTerrainTextureLayer.Grass, grassColor, meadow * (1 - coast) * cover);
+                context.Add(StudioTerrainTextureLayer.Sand, sandColor, coast * cover);
+                context.Add(StudioTerrainTextureLayer.Rock, rockColor, rockMask * (1 - ice));
+                context.Add(StudioTerrainTextureLayer.Snow, snowColor, ice);
+                terrain = context.Shade(baseColor, surface.TextureStrength);
+            }
+            else
+            {
+                terrain = Vector4.Lerp(soilColor, grassColor, meadow);
+                terrain = Vector4.Lerp(terrain, sandColor, coast);
+                terrain = Vector4.Lerp(terrain, rockColor, rockMask);
+                terrain = Vector4.Lerp(baseColor, terrain, surface.TextureStrength);
+                terrain = Vector4.Lerp(terrain, snowColor, ice);
+            }
             texture[row * resolution + column] = StudioColor.EncodeStraight(terrain);
         }
         return new MeshTexture(resolution, resolution, texture, ClampEdges: true, SharedBorder: settings.Endless);
@@ -255,7 +322,7 @@ internal sealed class TerrainGeometry
     private static float Axis(float unit, float extent) => (unit * 2 - 1) * extent;
 
     private float AxisToUnit(float offset) => Math.Clamp((offset / Region.Extent + 1f) * .5f, 0, 1);
-    private static float Height(StudioTerrain settings, float x, float z)
+    private float Height(StudioTerrain settings, float x, float z)
     {
         var frequency = settings.Frequency * .62;
         var warpX = Noise(x * .91 + 11.3, z * .91, settings.Seed - 53) - .5;
@@ -274,7 +341,24 @@ internal sealed class TerrainGeometry
             amplitude *= .14f + settings.Roughness * .70f;
         }
         var islandFade = settings.Endless ? 0 : Smooth(.52f, 1.02f, Math.Max(Math.Abs(x), Math.Abs(z)) / TerrainRegion.Island.Extent) * .38f;
-        return Math.Clamp((sum / weight - .5f) * 1.58f + .52f - islandFade, 0, 1);
+        var paint = _assets?.ReliefOffset(x, z) ?? 0;
+        var elevation = (sum / weight - .5f) * 1.58f + .52f - islandFade;
+        if (settings.Material.Detail is { HeightStrength: > 0 } detail)
+        {
+            // World-space drainage and tilted strata give whole slopes a coherent shape across chunk edges.
+            var terrainScale = Math.Sqrt(settings.Frequency * .42);
+            var east = (x + warpX * .96) * terrainScale;
+            var north = (z + warpZ * .90) * terrainScale;
+            var basin = Noise(east * .38 + 81, north * .44 - 23, settings.Seed + 342);
+            var channel = Math.Abs(Noise(east * 1.23 + north * .29, north * 1.71 - east * .46, settings.Seed + 517) - .50f);
+            var incision = (1 - Smooth(.025f, .19f, channel)) * Smooth(.29f, .58f, elevation);
+            var tilt = east * 7.3 + north * 3.8 + basin * 2.6;
+            var strata = Noise(tilt, north * 1.82 - east * .78, settings.Seed + 771) - .5f;
+            var talus = Noise(east * 21.3 + basin * 3.2, north * 23.8 - warpZ * 2.7, settings.Seed + 643) - .5f;
+            elevation += ((basin - .5f) * .32f - incision * .13f + strata * (.04f + .06f * settings.Ridge)
+                + talus * (.02f + .035f * settings.Roughness)) * detail.HeightStrength;
+        }
+        return Math.Clamp(elevation + paint, 0, 1);
     }
 
     internal static float Noise(double x, double z, int seed)
@@ -287,7 +371,7 @@ internal sealed class TerrainGeometry
             Interpolate(Hash(ix, iz + 1, seed), Hash(ix + 1, iz + 1, seed), dx), dz);
     }
 
-    private static float Hash(int x, int z, int seed)
+    internal static float Hash(int x, int z, int seed)
     {
         var bits = unchecked((uint)x * 0x6c8e9cf5u ^ (uint)z * 0x91e10da5u ^ (uint)seed * 0x85ebca77u);
         bits ^= bits >> 16;

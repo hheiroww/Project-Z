@@ -16,6 +16,51 @@ public sealed partial class StudioSceneDialog
     private StudioCamera InputCamera => _poseEditing && Scene.Motion.Mode == StudioCameraMode.Keyframes
         ? _draftPose.Camera : Scene.Camera;
 
+    private bool EditingCameraPose => _poseEditing && Scene.Motion.Mode == StudioCameraMode.Keyframes;
+    private float CameraX
+    {
+        get => EditingCameraPose ? _draftPose.X : Scene.Camera.X;
+        set { if (EditingCameraPose) _draftPose.X = value; else Scene.Camera.X = value; }
+    }
+
+    private float CameraY
+    {
+        get => EditingCameraPose ? _draftPose.Y : Scene.Camera.Y;
+        set { if (EditingCameraPose) _draftPose.Y = value; else Scene.Camera.Y = value; }
+    }
+
+    private float CameraZ
+    {
+        get => EditingCameraPose ? _draftPose.Z : Scene.Camera.Z;
+        set { if (EditingCameraPose) _draftPose.Z = value; else Scene.Camera.Z = value; }
+    }
+
+    private void EnableFreeCamera(bool enabled)
+    {
+        Scene.SetFreeCamera(enabled);
+        ResetPathEditor();
+        BuildSettings();
+        InvalidateCanvas(sceneChanged: true);
+    }
+
+    private void BeginCameraNavigation()
+    {
+        if (Scene.Motion.Mode == StudioCameraMode.Keyframes && !EditingCameraPose)
+            SetPoseEditing(true);
+    }
+
+    private void MoveFreeCamera(float forward, float right, float up)
+    {
+        BeginCameraNavigation();
+        const float degrees = MathF.PI / 180f;
+        var (sinYaw, cosYaw) = MathF.SinCos(InputCamera.Yaw * degrees);
+        var (sinPitch, cosPitch) = MathF.SinCos(InputCamera.Pitch * degrees);
+        CameraX = Math.Clamp(CameraX - sinYaw * cosPitch * forward + cosYaw * right, -1_000_000, 1_000_000);
+        CameraY = Math.Clamp(CameraY - sinPitch * forward + up, Scene.HasOcean ? .35f : -1_000_000, 1_000_000);
+        CameraZ = Math.Clamp(CameraZ - cosYaw * cosPitch * forward - sinYaw * right, -1_000_000, 1_000_000);
+        InvalidateCanvas(sceneChanged: true);
+    }
+
     private bool PreviewIsMoving => Scene.Motion.Mode == StudioCameraMode.Static
         ? Scene.HasTerrain && Scene.Terrain.ShowWater || Scene.HasModel && Scene.Model.Animation >= 0
         : _pathPlaying;
@@ -90,7 +135,7 @@ public sealed partial class StudioSceneDialog
         _playStartBeat = 0;
         _pathPlaying = _poseEditing = false;
         _selectedKey = -1;
-        _draftPose = new StudioCameraKeyframe { Camera = Scene.Camera with { } };
+        _draftPose = new StudioCameraKeyframe { Camera = Scene.Camera with { }, X = Scene.Camera.X, Y = Scene.Camera.Y, Z = Scene.Camera.Z };
     }
 
     private double PreviewEndBeat()

@@ -13,6 +13,7 @@ public sealed record StudioOcean
     public float Choppiness { get; set; } = 1.28f;
     public float WaveScale { get; set; } = .87f;
     public float Foam { get; set; } = .82f;
+    public float Spray { get; set; } = .8f;
     public float AudioResponse { get; set; } = .28f;
     public float EyeHeight { get; set; } = 3.2f;
     public float SunElevation { get; set; } = 17;
@@ -21,6 +22,10 @@ public sealed record StudioOcean
     public float CloudCoverage { get; set; } = .56f;
     public float Haze { get; set; } = .86f;
     public float Roughness { get; set; } = .14f;
+    public int WaterColor { get; set; } = unchecked((int)0xffffffff);
+    public int FoamColor { get; set; } = unchecked((int)0xffdae8ed);
+    public int SandColor { get; set; } = unchecked((int)0xff847c69);
+    public int SunColor { get; set; } = unchecked((int)0xfffff8ea);
 
     public void Validate()
     {
@@ -34,6 +39,7 @@ public sealed record StudioOcean
         SceneRanges.Check(Choppiness, 0, 3, "Ocean choppiness");
         SceneRanges.Check(WaveScale, 0, 3, "Ocean wave scale");
         SceneRanges.Check(Foam, 0, 2, "Ocean foam");
+        SceneRanges.Check(Spray, 0, 2, "Ocean spray");
         SceneRanges.Check(AudioResponse, 0, 2, "Ocean audio response");
         SceneRanges.Check(EyeHeight, .5f, 150, "Ocean eye height");
         SceneRanges.Check(SunElevation, -10, 90, "Ocean sun elevation");

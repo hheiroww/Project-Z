@@ -17,6 +17,8 @@ public sealed partial class StudioSceneDialog : Form
     private int _sceneHeight;
     private double _lastSceneFrame = -1;
     private string? _sceneFile;
+    private string? _sceneDirectory;
+    private readonly string? _terrainMaterialsDirectory;
     private string? _loadError;
     private string? _message;
     private int _loadRevision;
@@ -27,11 +29,18 @@ public sealed partial class StudioSceneDialog : Form
     private bool _pickerOpen;
     private bool _closed;
 
-    public StudioSceneDialog(StudioScene initial, string? modelPath = null)
+    public StudioSceneDialog(StudioScene initial, string? modelPath = null) : this(initial, modelPath, null)
+    {
+    }
+
+    public StudioSceneDialog(StudioScene initial, string? modelPath, string? sceneFile, string? terrainMaterialsDirectory = null)
     {
         ArgumentNullException.ThrowIfNull(initial);
         Scene = initial.Copy();
         ModelPath = modelPath;
+        _sceneFile = sceneFile;
+        _sceneDirectory = sceneFile is null ? null : Path.GetDirectoryName(Path.GetFullPath(sceneFile));
+        _terrainMaterialsDirectory = terrainMaterialsDirectory;
         Text = "Project-Z 3D Scene Editor";
         ClientSize = new Size(1040, 672);
         MinimumSize = new Size(790, 530);
@@ -46,6 +55,7 @@ public sealed partial class StudioSceneDialog : Form
 
     public StudioScene Scene { get; private set; }
     public string? ModelPath { get; private set; }
+    public string? SceneDirectory => _sceneDirectory;
 
     protected override void OnShown(EventArgs e)
     {
@@ -128,6 +138,7 @@ public sealed partial class StudioSceneDialog : Form
         ResetPathEditor();
         ModelPath = modelPath;
         _sceneFile = picker.FileName;
+        _sceneDirectory = Path.GetDirectoryName(Path.GetFullPath(picker.FileName));
         _draftChain = null;
         _terrainPreset = 0;
         SelectPage(0);
@@ -140,16 +151,64 @@ public sealed partial class StudioSceneDialog : Form
         {
             Filter = "Project-Z 3D scene|*.pzscene3d", DefaultExt = "pzscene3d", AddExtension = true,
             FileName = _sceneFile is null ? "Studio scene" : Path.GetFileName(_sceneFile),
-            InitialDirectory = Path.GetDirectoryName(ModelPath ?? _sceneFile) ?? ""
+            InitialDirectory = _sceneDirectory ?? Path.GetDirectoryName(ModelPath ?? _sceneFile) ?? ""
         };
         if (picker.ShowDialog(this) != DialogResult.OK)
             return;
         var portable = Scene.Copy();
+        var directory = Path.GetDirectoryName(Path.GetFullPath(picker.FileName))!;
+        if (_sceneDirectory is not null && !string.Equals(_sceneDirectory, directory, StringComparison.OrdinalIgnoreCase))
+            StudioSceneFile.RebaseTerrainTextures(portable, _sceneDirectory, directory);
         portable.Model.Asset = portable.HasModel && !string.IsNullOrEmpty(ModelPath)
             ? StudioSceneFile.MakeModelRelative(picker.FileName, ModelPath) : "";
         StudioSceneFile.Save(picker.FileName, portable);
         _sceneFile = picker.FileName;
+        if (!string.Equals(_sceneDirectory, directory, StringComparison.OrdinalIgnoreCase))
+        {
+            _sceneDirectory = directory;
+            Scene.Terrain.Material = portable.Terrain.Material;
+            Scene.Terrain.ReliefMap = portable.Terrain.ReliefMap;
+            LoadRenderer();
+        }
         _message = $"Saved {Path.GetFileName(picker.FileName)}";
+    });
+
+    private void ChooseTerrainMap(string title, Action<string> apply) => RunFileAction(() =>
+    {
+        using var picker = new OpenFileDialog
+        {
+            Filter = "Terrain images|*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.bmp", CheckFileExists = true,
+            Title = title, InitialDirectory = _sceneDirectory ?? ""
+        };
+        if (picker.ShowDialog(this) != DialogResult.OK) return;
+        var directory = _sceneDirectory ?? Path.GetDirectoryName(Path.GetFullPath(picker.FileName))!;
+        var relative = StudioSceneFile.MakeTerrainTextureRelative(directory, picker.FileName);
+        _sceneDirectory = directory;
+        apply(relative);
+        LoadRenderer();
+    });
+
+    private void PaintTerrainRelief(StudioTerrain terrain) => RunFileAction(() =>
+    {
+        var original = terrain.ReliefMap is { } relief && _sceneDirectory is not null
+            ? StudioSceneFile.ResolveTerrainTexture(_sceneDirectory, relief.Image) : null;
+        using var painter = new TerrainReliefPainter(original);
+        if (painter.ShowDialog(this) != DialogResult.OK) return;
+        using var picker = new SaveFileDialog
+        {
+            Filter = "PNG with alpha|*.png", DefaultExt = "png", AddExtension = true,
+            FileName = "terrain-relief-" + Guid.NewGuid().ToString("N")[..8] + ".png",
+            InitialDirectory = _sceneDirectory ?? "", Title = "Save a new project height map", OverwritePrompt = false
+        };
+        if (picker.ShowDialog(this) != DialogResult.OK) return;
+        if (!string.Equals(Path.GetExtension(picker.FileName), ".png", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Save the painted height map as a PNG file to preserve alpha.");
+        var directory = _sceneDirectory ?? Path.GetDirectoryName(Path.GetFullPath(picker.FileName))!;
+        var relative = StudioSceneFile.MakeTerrainOutputRelative(directory, picker.FileName);
+        painter.SaveNewPng(picker.FileName);
+        _sceneDirectory = directory;
+        terrain.ReliefMap = (terrain.ReliefMap ?? new StudioTerrainReliefMap()) with { Image = relative };
+        LoadRenderer();
     });
 
     private void RunFileAction(Action action)
@@ -174,6 +233,7 @@ public sealed partial class StudioSceneDialog : Form
         var current = ++_loadRevision;
         var snapshot = RenderableScene().Copy();
         var modelPath = ModelPath;
+        var sceneDirectory = _sceneDirectory;
         if (snapshot.HasModel && string.IsNullOrEmpty(modelPath))
             snapshot.Kind = StudioSceneKind.Terrain;
         _ready = false;
@@ -185,7 +245,7 @@ public sealed partial class StudioSceneDialog : Form
         InvalidateCanvas();
         try
         {
-            var renderer = await Task.Run(() => new StudioSceneRender(snapshot, modelPath));
+            var renderer = await Task.Run(() => new StudioSceneRender(snapshot, modelPath, sceneDirectory, _terrainMaterialsDirectory));
             if (_closed || current != _loadRevision)
             {
                 renderer.Dispose();
