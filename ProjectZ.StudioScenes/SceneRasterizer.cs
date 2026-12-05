@@ -25,17 +25,21 @@ internal sealed class SceneRasterizer
     private static readonly Vector3 Light = Vector3.Normalize(new Vector3(-.48f, .77f, .42f));
     private Matrix4x4 _camera;
     private TerrainFog _fog;
+    private StudioDirectLighting? _lighting;
     private int _width;
     private int _height;
     private bool _anisotropicFiltering;
     private int[] _pixels = [];
     private float[] _depth = [];
+    private uint[] _normals = [];
+    private uint[] _cachedNormals = [];
     private const int MaximumCachedTerrainPixels = 2073600;
     private ClipVertex[] _projected = [];
     private PixelVertex[] _screen = [];
     private int[] _clipMasks = [];
     private StudioTerrain? _cachedTerrainSettings;
     private StudioSky? _cachedSky;
+    private StudioSceneLighting? _cachedLighting;
     private Matrix4x4 _cachedCamera;
     private TerrainFog _cachedFog;
     private bool _cachedAnisotropicFiltering;
@@ -45,30 +49,41 @@ internal sealed class SceneRasterizer
     private readonly Dictionary<TerrainGeometry, (SceneVertex[] Vertices, int[] Indices)> _nearFoliage = new();
 
     internal ReadOnlySpan<int> Pixels => _pixels;
+    internal Memory<int> WritablePixels => _pixels;
+    internal ReadOnlyMemory<float> Depth => _depth;
+    internal uint[] Normals => _normals;
+    internal StudioDirectLighting? Lighting => _lighting;
 
-    private readonly record struct ClipVertex(Vector4 Position, Vector2 UV, Vector4 Tint);
-    private readonly record struct PixelVertex(float X, float Y, float Depth, float ReciprocalW, Vector2 UV, Vector4 Tint);
+    private readonly record struct ClipVertex(Vector4 Position, Vector2 UV, Vector4 Tint, Vector3 Normal);
+    private readonly record struct PixelVertex(float X, float Y, float Depth, float ReciprocalW, Vector2 UV, Vector4 Tint, Vector3 Normal);
 
     internal void Begin(int width, int height, Matrix4x4 camera, StudioSky sky, IReadOnlyList<TerrainGeometry> terrain,
-        StudioTerrain? terrainSettings, TerrainFog fog, bool anisotropicFiltering)
+        StudioTerrain? terrainSettings, TerrainFog fog, bool anisotropicFiltering,
+        StudioSceneLighting? lightSettings = null, Vector3 eye = default)
     {
         _width = width;
         _height = height;
         _camera = camera;
         _fog = fog;
         _anisotropicFiltering = anisotropicFiltering;
+        if (lightSettings?.Enabled != true) lightSettings = null;
+        _lighting = lightSettings is null ? null : new StudioDirectLighting(lightSettings, eye);
         var count = checked(width * height);
         if (count != _pixels.Length)
         {
             _pixels = new int[count];
             _depth = new float[count];
         }
-        if (terrainSettings is not null && ReferenceEquals(terrainSettings, _cachedTerrainSettings) && sky == _cachedSky &&
+        var normalCount = _lighting?.UsesRays == true ? count : 0;
+        if (_normals.Length != normalCount) _normals = normalCount == 0 ? [] : new uint[normalCount];
+        if (terrainSettings is not null && ReferenceEquals(terrainSettings, _cachedTerrainSettings) &&
+            _cachedSky is { } cachedSky && (sky.Enabled, sky.TopColor, sky.HorizonColor) == (cachedSky.Enabled, cachedSky.TopColor, cachedSky.HorizonColor) &&
             camera == _cachedCamera && fog == _cachedFog && _cachedSize == (width, height) &&
-            anisotropicFiltering == _cachedAnisotropicFiltering)
+            anisotropicFiltering == _cachedAnisotropicFiltering && lightSettings == _cachedLighting)
         {
             _cachedPixels.CopyTo(_pixels, 0);
             _cachedDepth.CopyTo(_depth, 0);
+            _cachedNormals.CopyTo(_normals, 0);
             return;
         }
         _cachedTerrainSettings = null;
@@ -87,6 +102,7 @@ internal sealed class SceneRasterizer
         else
             Array.Clear(_pixels);
         Array.Fill(_depth, float.PositiveInfinity);
+        Array.Clear(_normals);
         if (terrainSettings is null)
             return;
 
@@ -102,8 +118,11 @@ internal sealed class SceneRasterizer
         }
         _pixels.CopyTo(_cachedPixels, 0);
         _depth.CopyTo(_cachedDepth, 0);
+        if (_cachedNormals.Length != normalCount) _cachedNormals = normalCount == 0 ? [] : new uint[normalCount];
+        _normals.CopyTo(_cachedNormals, 0);
         _cachedTerrainSettings = terrainSettings;
         _cachedSky = sky with { };
+        _cachedLighting = lightSettings?.Copy();
         _cachedCamera = camera;
         _cachedFog = fog;
         _cachedSize = (width, height);
@@ -142,6 +161,9 @@ internal sealed class SceneRasterizer
         _cachedSky = null;
         _cachedPixels = [];
         _cachedDepth = [];
+        _normals = [];
+        _cachedNormals = [];
+        _cachedLighting = null;
         _nearFoliage.Clear();
     }
 
@@ -160,15 +182,19 @@ internal sealed class SceneRasterizer
             var vertex = vertices[index];
             var point = vertex.Position;
             var color = vertex.Tint;
-            if (surface is SurfaceLighting.Land or SurfaceLighting.Foliage)
+            var normal = vertex.Normal;
+            if (surface == SurfaceLighting.Water)
+            {
+                water.Apply(waves[index], ref point, ref color);
+                if (_lighting is not null) normal = water.Normal(waves[index]);
+            }
+            if (_lighting is not null)
+                color = _lighting.Shade(color, normal, point, surface);
+            else if (surface is SurfaceLighting.Land or SurfaceLighting.Foliage)
             {
                 var slope = Math.Max(0, Vector3.Dot(vertex.Normal, Light));
                 var shade = .37f + .63f * slope;
                 color *= new Vector4(shade * .94f, shade, shade, 1);
-            }
-            else if (surface == SurfaceLighting.Water)
-            {
-                water.Apply(waves[index], ref point, ref color);
             }
             if (_fog.End > 0 && surface != SurfaceLighting.Model)
             {
@@ -180,7 +206,7 @@ internal sealed class SceneRasterizer
                     color.W *= fade * fade * (3 - 2 * fade);
                 }
             }
-            var projected = new ClipVertex(Vector4.Transform(new Vector4(point, 1), _camera), vertex.UV, color);
+            var projected = new ClipVertex(Vector4.Transform(new Vector4(point, 1), _camera), vertex.UV, color, normal);
             _projected[index] = projected;
             var position = projected.Position;
             _clipMasks[index] = (position.X < -position.W ? 1 : 0) | (position.X > position.W ? 2 : 0) |
@@ -201,13 +227,13 @@ internal sealed class SceneRasterizer
             if ((first & second & third) != 0 || ((first | second | third) & 64) != 0)
                 continue;
             if (((first | second | third) & 16) == 0)
-                RasterizePixels(_screen[a], _screen[b], _screen[c], texture);
+                RasterizePixels(_screen[a], _screen[b], _screen[c], texture, surface);
             else
-                ClipTriangle(_projected[a], _projected[b], _projected[c], texture);
+                ClipTriangle(_projected[a], _projected[b], _projected[c], texture, surface);
         }
     }
 
-    private void ClipTriangle(ClipVertex a, ClipVertex b, ClipVertex c, MeshTexture? texture)
+    private void ClipTriangle(ClipVertex a, ClipVertex b, ClipVertex c, MeshTexture? texture, SurfaceLighting surface)
     {
         Span<ClipVertex> corners = stackalloc ClipVertex[] { a, b, c };
         Span<ClipVertex> clipped = stackalloc ClipVertex[4];
@@ -221,22 +247,19 @@ internal sealed class SceneRasterizer
             {
                 var fraction = previous.Position.Z / (previous.Position.Z - current.Position.Z);
                 clipped[count++] = new ClipVertex(Vector4.Lerp(previous.Position, current.Position, fraction),
-                    Vector2.Lerp(previous.UV, current.UV, fraction), Vector4.Lerp(previous.Tint, current.Tint, fraction));
+                    Vector2.Lerp(previous.UV, current.UV, fraction), Vector4.Lerp(previous.Tint, current.Tint, fraction),
+                    Vector3.Lerp(previous.Normal, current.Normal, fraction));
             }
             if (after) clipped[count++] = current;
             previous = current;
         }
         for (var index = 1; index + 1 < count; index++)
-            Rasterize(clipped[0], clipped[index], clipped[index + 1], texture);
+            if (TryScreen(clipped[0], out var first) && TryScreen(clipped[index], out var second) &&
+                TryScreen(clipped[index + 1], out var third))
+                RasterizePixels(first, second, third, texture, surface);
     }
 
-    private void Rasterize(ClipVertex first, ClipVertex second, ClipVertex third, MeshTexture? texture)
-    {
-        if (TryScreen(first, out var a) && TryScreen(second, out var b) && TryScreen(third, out var c))
-            RasterizePixels(a, b, c, texture);
-    }
-
-    private void RasterizePixels(PixelVertex a, PixelVertex b, PixelVertex c, MeshTexture? texture)
+    private void RasterizePixels(PixelVertex a, PixelVertex b, PixelVertex c, MeshTexture? texture, SurfaceLighting surface)
     {
         var left = (int)Math.Clamp(MathF.Floor(Math.Min(a.X, Math.Min(b.X, c.X))), 0, _width - 1);
         var right = (int)Math.Clamp(MathF.Ceiling(Math.Max(a.X, Math.Max(b.X, c.X))), -1, _width - 1);
@@ -303,6 +326,9 @@ internal sealed class SceneRasterizer
                         {
                             _depth[destination] = z;
                             _pixels[destination] = StudioColor.Blend(color, _pixels[destination]);
+                            if (_normals.Length != 0)
+                                _normals[destination] = StudioScreenRays.Pack(
+                                    (a.Normal * pA + b.Normal * pB + c.Normal * pC) * inverse, surface == SurfaceLighting.Water);
                         }
                     }
                 }
@@ -325,7 +351,7 @@ internal sealed class SceneRasterizer
         var x = (position.X * inverse + 1) * _width * .5f;
         var y = (1f - position.Y * inverse) * _height * .5f;
         if (!float.IsFinite(x) || !float.IsFinite(y)) return false;
-        pixel = new PixelVertex(x, y, position.Z * inverse, inverse, point.UV, point.Tint);
+        pixel = new PixelVertex(x, y, position.Z * inverse, inverse, point.UV, point.Tint, point.Normal);
         return true;
     }
 

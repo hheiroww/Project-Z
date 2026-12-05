@@ -12,14 +12,16 @@ internal sealed class StudioOceanRender
     private static readonly Vector3 AmbientLight = new(.14f, .19f, .18f);
     private readonly record struct Tints(Vector3 Water, Vector3 Foam, Vector3 Sand, Vector3 Sun);
     private readonly SpectralOcean _waves = new();
+    private StudioVolumetricRenderer? _volumetrics;
     private int[] _pixels = [];
 
     public ReadOnlySpan<int> Draw(int width, int height, double seconds, StudioScene scene,
         StudioCameraPose pose, StudioSignal signal, bool highQuality)
     {
         var ocean = scene.Ocean;
+        var source = StudioAtmosphereSun.For(scene);
         var tints = new Tints(StudioOceanGpu.Linear(ocean.WaterColor), StudioOceanGpu.Linear(ocean.FoamColor),
-            StudioOceanGpu.Linear(ocean.SandColor), StudioOceanGpu.Linear(ocean.SunColor));
+            StudioOceanGpu.Linear(ocean.SandColor), source.Color);
         _waves.Update(ocean, seconds, signal, highQuality);
         if (_pixels.Length != checked(width * height))
             _pixels = new int[width * height];
@@ -34,14 +36,14 @@ internal sealed class StudioOceanRender
         var horizontal = (right * cr + up * sr) * scale * width / height;
         var vertical = (up * cr - right * sr) * scale;
         var eye = new Vector3(pose.X, pose.OceanHeight(ocean.EyeHeight), pose.Z);
-        var (ss, cs) = MathF.SinCos(Radians(ocean.SunElevation));
-        var (sa, ca) = MathF.SinCos(Radians(ocean.SunAzimuth));
-        var sun = new Vector3(-sa * cs, ss, -ca * cs);
+        var sun = source.Direction;
         var sunInWater = RefractIntoWater(-sun, Up, sun.Y);
-        var daylight = Smooth(-.025f, .11f, sun.Y) * ocean.SunIntensity;
+        var daylight = Smooth(-.025f, .11f, sun.Y) * source.Intensity;
         var sunlight = tints.Sun * (.34f * daylight * Math.Clamp(sun.Y * 4, 0, 1)
             * (1 - DielectricFresnel(MathF.Abs(sun.Y), MathF.Max(.14f, -sunInWater.Y))));
-        var sky = new OceanSky(scene.Sky, ocean, sun, tints.Sun);
+        var volume = StudioVolumetricField.IsActive(scene.Sky.Volumetrics) ? _volumetrics ??= new() : null;
+        volume?.PrepareOcean(width, height, eye, forward, horizontal, vertical, scene, seconds, highQuality);
+        var sky = new OceanSky(scene.Sky, ocean, source, volume);
         var footprint = 2 * scale / height;
         var workers = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount - 1, 1, 12) };
         Parallel.For(0, height, workers, y =>
@@ -50,10 +52,13 @@ internal sealed class StudioOceanRender
             for (var x = 0; x < width; x++)
             {
                 var ray = Vector3.Normalize(row + horizontal * (2 * (x + .5f) / width - 1));
-                var light = ray.Y < -.0008f
+                var water = ray.Y < -.0008f;
+                var light = water
                     ? ShadeWater(ray, eye, sun, sunInWater, sunlight, daylight, sky, footprint, ocean, tints, highQuality)
                     : sky.Color(ray, clouds: true);
-                _pixels[y * width + x] = ray.Y >= -.0008f && !scene.Sky.Enabled ? 0 : ToBgra(light);
+                if (volume is not null)
+                    light = volume.OceanColor(x, y, water, light);
+                _pixels[y * width + x] = !water && !scene.Sky.Enabled ? 0 : ToBgra(light);
             }
         });
         return _pixels;
@@ -114,8 +119,8 @@ internal sealed class StudioOceanRender
         var highlight = MathF.Min(10, specularFresnel * masking * Beckmann(Vector3.Dot(normal, halfway), surfaceRoughness)
             * diffuseLight / (4 * MathF.Max(.015f, sun.Y))) * Smooth(-.03f, .10f, sun.Y);
         var transmitted = TransmittedLight(hit, wave.Height, foam, refraction, sunInWater, sunlight, daylight, ocean.Depth, footprint, tints);
-        var reflection = sky.Color(new Vector3(reflected.X, MathF.Abs(reflected.Y), reflected.Z), clouds: highQuality && footprint < .56f);
-        var water = transmitted * (1 - fresnel) + reflection * fresnel + tints.Sun * (highlight * 1.75f * ocean.SunIntensity);
+        var reflection = sky.Reflection(new Vector3(reflected.X, MathF.Abs(reflected.Y), reflected.Z), highQuality && footprint < .56f);
+        var water = transmitted * (1 - fresnel) + reflection * fresnel + tints.Sun * (highlight * 1.75f * sky.SunIntensity);
         water = Vector3.Lerp(water, tints.Foam * (.76f + .34f * diffuseLight), foamCoverage * .93f);
         float fog = 1 - MathF.Exp(-distance * .00308f * ocean.Haze);
         return Vector3.Lerp(water, sky.Color(ray, clouds: false), fog);
@@ -204,15 +209,25 @@ internal sealed class StudioOceanRender
         private readonly Vector3 _sunTint;
         private readonly float _coverage;
         private readonly float _sunIntensity;
+        private readonly StudioVolumetricRenderer? _volume;
 
-        public OceanSky(StudioSky settings, StudioOcean ocean, Vector3 sun, Vector3 sunTint)
+        internal float SunIntensity => _sunIntensity;
+
+        public OceanSky(StudioSky settings, StudioOcean ocean, StudioAtmosphereSun sun, StudioVolumetricRenderer? volume)
         {
             _horizon = Linear(settings.HorizonColor);
             _zenith = Linear(settings.TopColor);
-            _sun = sun;
-            _sunTint = sunTint;
-            _coverage = ocean.CloudCoverage;
-            _sunIntensity = ocean.SunIntensity;
+            _sun = sun.Direction;
+            _sunTint = sun.Color;
+            _coverage = StudioVolumetricField.HasClouds(settings.Volumetrics) ? 0 : ocean.CloudCoverage;
+            _sunIntensity = sun.Intensity;
+            _volume = volume;
+        }
+
+        internal Vector3 Reflection(Vector3 ray, bool detailed)
+        {
+            var color = Color(ray, detailed);
+            return _volume?.ReflectClouds(ray, color) ?? color;
         }
 
         public Vector3 Color(Vector3 ray, bool clouds)

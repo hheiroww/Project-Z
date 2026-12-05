@@ -66,7 +66,7 @@ internal struct TerrainSurfaceSample(Vector2 world, Vector2 slope, double scale,
         _occlusion += occlusion * weight;
     }
 
-    internal Vector4 Shade(Vector4 baseColor, float strength)
+    internal Vector4 Shade(Vector4 baseColor, float strength, bool dynamicLighting)
     {
         var x = world.X * scale * 26;
         var z = world.Y * scale * 26;
@@ -76,6 +76,14 @@ internal struct TerrainSurfaceSample(Vector2 world, Vector2 slope, double scale,
         var tangent = slope + (_normal + grain * (detail.HeightStrength * .75f)) * detail.NormalStrength;
         var normal = Vector3.Normalize(new Vector3(tangent.X, 1, tangent.Y));
         var color = Vector4.Lerp(baseColor, _color, strength);
+        if (dynamicLighting)
+        {
+            var contact = 1 - detail.AmbientOcclusion * (1 - _occlusion);
+            var microSlope = Vector2.Distance(slope, tangent);
+            var material = MathF.Sqrt(Math.Clamp(contact * (1 - .11f * microSlope * _roughness) *
+                (1 - .14f * _metallic), .18f, 1));
+            return new Vector4(color.X * material, color.Y * material, color.Z * material, color.W);
+        }
         // Evaluate a GGX response for the preview's broad light rig while baking the terrain tile.
         var diffuse = Math.Max(0, Vector3.Dot(normal, Light));
         var viewer = Math.Max(.05f, Vector3.Dot(normal, View));

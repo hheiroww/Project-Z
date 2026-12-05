@@ -14,6 +14,8 @@ public sealed record StudioScene
     public StudioSky Sky { get; set; } = new();
     public StudioOcean Ocean { get; set; } = new();
     public StudioModel Model { get; set; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StudioSceneLighting? Lighting { get; set; }
 
     public bool HasTerrain => Kind is StudioSceneKind.Terrain or StudioSceneKind.TerrainAndModel;
     public bool HasModel => Kind is StudioSceneKind.Model or StudioSceneKind.TerrainAndModel;
@@ -33,7 +35,8 @@ public sealed record StudioScene
                 Detail = new StudioTerrainSurfaceDetail()
             }
         },
-        Sky = new StudioSky { Enabled = true }
+        Sky = new StudioSky { Enabled = true },
+        Lighting = new StudioSceneLighting()
     };
 
     public static StudioScene CreateOcean() => new()
@@ -55,8 +58,10 @@ public sealed record StudioScene
 
     public StudioScene Copy() => this with
     {
-        Camera = Camera with { }, Motion = Motion.Copy(), Terrain = Terrain with { Material = Terrain.Material with { } }, Sky = Sky with { }, Ocean = Ocean with { },
-        Model = Model with { Ik = Model.Ik is { } chain ? chain with { } : null }
+        Camera = Camera with { }, Motion = Motion.Copy(), Terrain = Terrain with { Material = Terrain.Material with { } },
+        Sky = Sky with { Volumetrics = Sky.Volumetrics is { } volumes ? volumes with { } : null }, Ocean = Ocean with { },
+        Model = Model with { Ik = Model.Ik is { } chain ? chain with { } : null },
+        Lighting = Lighting?.Copy()
     };
 
     /// <summary>Switches camera projection and converts authored path positions to the new coordinate space.</summary>
@@ -122,6 +127,8 @@ public sealed record StudioScene
         Terrain.Material.Validate();
         Terrain.Foliage?.Validate();
         Terrain.ReliefMap?.Validate();
+        Lighting?.Validate();
+        Sky.Volumetrics?.Validate();
         if (HasOcean)
             Ocean.Validate();
 
@@ -162,6 +169,8 @@ public sealed record StudioSky
     public bool Enabled { get; set; }
     public int TopColor { get; set; } = unchecked((int)0xff0e213f);
     public int HorizonColor { get; set; } = unchecked((int)0xff6a95b5);
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StudioVolumetricSettings? Volumetrics { get; set; }
 }
 
 public sealed record StudioTerrain

@@ -62,7 +62,8 @@ public sealed partial class StudioSceneDialog
     }
 
     private bool PreviewIsMoving => Scene.Motion.Mode == StudioCameraMode.Static
-        ? Scene.HasTerrain && Scene.Terrain.ShowWater || Scene.HasModel && Scene.Model.Animation >= 0
+        ? Scene.HasOcean || Scene.HasTerrain && Scene.Terrain.ShowWater || Scene.HasModel && Scene.Model.Animation >= 0 ||
+          Scene.Sky.Enabled && Scene.Sky.Volumetrics is { CloudsEnabled: true, WindSpeed: > 0 }
         : _pathPlaying;
 
     private EditorRow[] BuildPath()

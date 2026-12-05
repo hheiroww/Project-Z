@@ -40,4 +40,12 @@ internal readonly record struct TerrainWaterFrame(float Primary, float Cross, fl
             + new Vector3(.22f, .34f, .43f) * crest * Light;
         color = new Vector4(highlight, color.W);
     }
+
+    internal Vector3 Normal(TerrainWaterVertex wave)
+    {
+        var primary = MathF.Cos(wave.Primary + Primary);
+        var cross = MathF.Cos(wave.Cross + Cross) * .38f;
+        return Vector3.Normalize(new Vector3(-(primary * 4.57f + cross * 2.23f) * Height * wave.Strength, 1,
+            -(primary * 3.26f - cross * 5.05f) * Height * wave.Strength));
+    }
 }

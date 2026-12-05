@@ -6,7 +6,7 @@ namespace ProjectZ.StudioScenes;
 internal sealed class OceanShaderProgram
 {
     internal static readonly string[] Entries =
-        ["InitializeCS", "EvolveCS", "RowsCS", "ColumnsCS", "ResolveCS", "RenderCS", "SprayCS"];
+        ["InitializeCS", "EvolveCS", "RowsCS", "ColumnsCS", "ResolveCS", "RenderCS", "SprayCS", "VolumeCS"];
 
     private static readonly Lazy<Task<byte[][]>> Compilation = new(() => Task.Run(Compile));
 
@@ -25,11 +25,18 @@ internal sealed class OceanShaderProgram
 
     private static byte[][] Compile()
     {
-        using var source = typeof(OceanShaderProgram).Assembly.GetManifestResourceStream("ProjectZ.StudioScenes.StudioOcean.hlsl")
-            ?? throw new InvalidDataException("The embedded ocean shader is missing.");
-        using var bytes = new MemoryStream();
-        source.CopyTo(bytes);
-        return Entries.Select(entry => CompileEntry(bytes.GetBuffer(), (int)bytes.Length, entry)).ToArray();
+        var ocean = ReadShader("StudioOcean");
+        var atmosphere = ReadShader("StudioVolumetricClouds");
+        var bytes = Encoding.UTF8.GetBytes(ocean.Replace("// StudioVolumetricClouds.hlsl", atmosphere, StringComparison.Ordinal));
+        return Entries.Select(entry => CompileEntry(bytes, bytes.Length, entry)).ToArray();
+    }
+
+    private static string ReadShader(string name)
+    {
+        using var source = typeof(OceanShaderProgram).Assembly.GetManifestResourceStream($"ProjectZ.StudioScenes.{name}.hlsl")
+            ?? throw new InvalidDataException($"The embedded {name} shader is missing.");
+        using var reader = new StreamReader(source);
+        return reader.ReadToEnd();
     }
 
     private static unsafe byte[] CompileEntry(byte[] source, int length, string entry)

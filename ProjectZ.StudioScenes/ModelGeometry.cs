@@ -97,8 +97,11 @@ internal sealed class ModelGeometry
                     normal = Vector3.Normalize(normal);
                 var position = Vector3.Transform((Position(vertex) - _pivot) * (_scale * size), rotation) + translation;
                 var tint = mesh.Color * StudioColor.Decode(vertex.Color.PackedValue, rgba: true);
-                var lighting = .46f + .54f * Math.Max(0, Vector3.Dot(normal, Light));
-                tint *= new Vector4(lighting, lighting, lighting, 1);
+                if (raster.Lighting is null)
+                {
+                    var lighting = .46f + .54f * Math.Max(0, Vector3.Dot(normal, Light));
+                    tint *= new Vector4(lighting, lighting, lighting, 1);
+                }
                 mesh.Vertices[index] = new SceneVertex(position, normal, new Vector2(vertex.TextureCoordinate.X, vertex.TextureCoordinate.Y), tint);
             }
             raster.Draw(mesh.Vertices, mesh.Source.Indices, mesh.Texture);

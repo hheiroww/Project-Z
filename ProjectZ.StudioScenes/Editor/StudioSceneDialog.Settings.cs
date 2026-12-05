@@ -2,7 +2,7 @@ namespace ProjectZ.StudioScenes;
 
 public sealed partial class StudioSceneDialog
 {
-    private static readonly string[] PageNames = ["Scene", "Terrain", "Materials", "Model", "Rig", "Path"];
+    private static readonly string[] PageNames = ["Scene", "Terrain", "Materials", "Model", "Rig", "Lighting", "Path"];
     private readonly int[] _scrollRows = new int[PageNames.Length];
     private EditorRow[][] _rows = [];
     private int _page;
@@ -163,6 +163,7 @@ public sealed partial class StudioSceneDialog
                 new NumberRow("Offset Z", () => model.OffsetZ, value => model.OffsetZ = value, -10, 10, .05f)
             ],
             BuildRig(model),
+            BuildLighting(),
             BuildPath()
         ];
         if (scene.HasOcean)

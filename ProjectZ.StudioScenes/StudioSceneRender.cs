@@ -12,6 +12,8 @@ public sealed class StudioSceneRender : IDisposable
     private readonly StudioScene _original;
     private ModelGeometry? _model;
     private readonly SceneRasterizer _raster = new();
+    private readonly StudioScreenRays _rays = new();
+    private readonly StudioVolumetricRenderer _volumetrics = new();
     private StudioOceanRender? _ocean;
     private StudioOceanGpu? _oceanReadback;
     private StudioOceanGpu? _oceanOnHost;
@@ -28,6 +30,7 @@ public sealed class StudioSceneRender : IDisposable
     private int[] _waterIndices = [];
     private int _waterGrid;
     private bool _highQualityTerrainMaterial;
+    private bool _dynamicTerrainLighting;
     private Matrix4x4 _visibleCamera;
     private TerrainFog _visibleFog;
     private bool _visibleTerrainValid;
@@ -98,7 +101,7 @@ public sealed class StudioSceneRender : IDisposable
         TerrainGeometry? modelGround = null;
         if (active.HasTerrain)
         {
-            SetTerrainSettings(active.Terrain, highQuality);
+            SetTerrainSettings(active.Terrain, highQuality, active.Lighting?.Enabled == true);
             UpdateVisibleTerrain(active.Terrain, camera.ViewProjection, fog);
             if (active.HasModel)
                 modelGround = active.Terrain.Endless
@@ -112,7 +115,7 @@ public sealed class StudioSceneRender : IDisposable
         }
 
         _raster.Begin(width, height, camera.ViewProjection, active.Sky, _visibleTerrain,
-            active.HasTerrain ? _lastTerrain : null, fog, anisotropicFiltering);
+            active.HasTerrain ? _lastTerrain : null, fog, anisotropicFiltering, active.Lighting, camera.Eye);
         if (active.HasModel)
             _model!.Draw(_raster, active.Model, seconds, modelGround, normalized);
 
@@ -122,6 +125,12 @@ public sealed class StudioSceneRender : IDisposable
             if (tile.Water.Length > 0)
                 _raster.Draw(tile.Water, tile.WaterIndices, surface: SurfaceLighting.Water, waves: tile.WaterWaves, water: water);
         }
+        if (_raster.Lighting is { UsesRays: true } lighting)
+            _rays.Apply(_raster.WritablePixels, _raster.Depth, _raster.Normals, width, height, camera.ViewProjection, camera.Eye,
+                active.Sky, lighting);
+        if (active.Sky.Volumetrics is not null)
+            _volumetrics.Composite(_raster.WritablePixels, _raster.Depth, width, height, camera.ViewProjection, camera.Eye,
+                active, seconds, highQuality);
         return _raster.Pixels;
     }
 
@@ -266,10 +275,12 @@ public sealed class StudioSceneRender : IDisposable
         ClearTerrain();
     }
 
-    private void SetTerrainSettings(StudioTerrain settings, bool highQuality)
+    private void SetTerrainSettings(StudioTerrain settings, bool highQuality, bool dynamicLighting)
     {
         var waterGrid = settings.ShowWater ? TerrainGeometry.WaterGrid(settings, highQuality) : 0;
-        if (_lastTerrain == settings && _waterGrid == waterGrid && _highQualityTerrainMaterial == highQuality) return;
+        if (_lastTerrain == settings && _waterGrid == waterGrid && _highQualityTerrainMaterial == highQuality &&
+            _dynamicTerrainLighting == dynamicLighting) return;
+        _dynamicTerrainLighting = dynamicLighting;
         _terrainAssets.Prepare(settings, highQuality);
         _highQualityTerrainMaterial = highQuality;
         _waterGrid = waterGrid;
@@ -318,7 +329,8 @@ public sealed class StudioSceneRender : IDisposable
             _terrain.RemoveLast();
         }
 
-        var geometry = new TerrainGeometry(_lastTerrain!, region, _landIndices, _waterIndices, _waterGrid, _terrainAssets, _highQualityTerrainMaterial);
+        var geometry = new TerrainGeometry(_lastTerrain!, region, _landIndices, _waterIndices, _waterGrid, _terrainAssets,
+            _highQualityTerrainMaterial, _dynamicTerrainLighting);
         _terrainByRegion.Add(region, _terrain.AddFirst(geometry));
         return geometry;
     }

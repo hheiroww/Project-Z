@@ -49,7 +49,7 @@ internal sealed class TerrainGeometry
     }
 
     internal TerrainGeometry(StudioTerrain settings, TerrainRegion region, int[] landIndices, int[] waterIndices,
-        int waterGrid, TerrainMaterialAssets? assets = null, bool highQualityMaterial = false)
+        int waterGrid, TerrainMaterialAssets? assets = null, bool highQualityMaterial = false, bool dynamicLighting = false)
     {
         _grid = LandGrid(settings);
         _settings = settings;
@@ -111,7 +111,7 @@ internal sealed class TerrainGeometry
         if (useTexture)
         {
             BakedLighting = surface.Detail is not null || assets?.HasLayers == true;
-            Material = CreateMaterial(settings, low, high, snow);
+            Material = CreateMaterial(settings, low, high, snow, dynamicLighting);
         }
         (Foliage, FoliageIndices) = settings.Foliage is { Enabled: true } foliage
             ? TerrainFoliage.Build(this, settings, foliage, detailed: false)
@@ -194,7 +194,7 @@ internal sealed class TerrainGeometry
         return indices;
     }
 
-    private MeshTexture CreateMaterial(StudioTerrain settings, Vector4 low, Vector4 high, Vector4 snow)
+    private MeshTexture CreateMaterial(StudioTerrain settings, Vector4 low, Vector4 high, Vector4 snow, bool dynamicLighting)
     {
         var surface = settings.Material;
         var enhanced = _highQualityMaterial && _assets?.HasLayers == true;
@@ -269,7 +269,7 @@ internal sealed class TerrainGeometry
                 context.Add(StudioTerrainTextureLayer.Sand, sandColor, coast * cover);
                 context.Add(StudioTerrainTextureLayer.Rock, rockColor, rockMask * (1 - ice));
                 context.Add(StudioTerrainTextureLayer.Snow, snowColor, ice);
-                terrain = context.Shade(baseColor, surface.TextureStrength);
+                terrain = context.Shade(baseColor, surface.TextureStrength, dynamicLighting);
             }
             else
             {

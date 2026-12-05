@@ -24,6 +24,7 @@ internal sealed class StudioOceanGpu : IDisposable
     private Texture2D? _staging;
     private UnorderedAccessView? _frameView;
     private Field? _spray;
+    private VolumeFields? _volume;
     private int[] _pixels = [];
     private (int Width, int Height) _frameSize;
     private Spectrum _spectrum;
@@ -156,9 +157,26 @@ internal sealed class StudioOceanGpu : IDisposable
                 Dispatch(6, 8, 8, highQuality ? 3 : 2, fields.Displacement.Input,
                     fields.Surface[_foamIndex].Input, sprayWrite: _spray.Output);
             }
+            if (constants.VolumeFlags != 0)
+            {
+                var size = ((int)constants.VolumeColumns, (int)constants.VolumeRows,
+                    (int)constants.VolumeEnvironmentSize.X, (int)constants.VolumeEnvironmentSize.Y);
+                var volume = _volume;
+                if (volume is null || volume.Size != size)
+                {
+                    volume?.Dispose();
+                    _volume = null;
+                    _volume = volume = new VolumeFields(_device, size);
+                }
+                Dispatch(7, (Math.Max(size.Item1, size.Item3) + 7) / 8, (Math.Max(size.Item2, size.Item4) + 7) / 8,
+                    (constants.VolumeFlags & 1) != 0 ? 2 : 1,
+                    volumeWrite: volume.View.Output, environmentWrite: volume.Environment.Output);
+            }
             Dispatch(5, (width + 7) / 8, (height + 7) / 8, 1,
                 fields.Displacement.Input, fields.Surface[_foamIndex].Input, color: _frameView,
-                sprayRead: ocean.Spray > 0 ? _spray?.Input : null);
+                sprayRead: ocean.Spray > 0 ? _spray?.Input : null,
+                volumeRead: constants.VolumeFlags != 0 ? _volume?.View.Input : null,
+                environmentRead: (constants.VolumeFlags & 1) != 0 ? _volume?.Environment.Input : null);
         }
         finally
         {
@@ -172,7 +190,9 @@ internal sealed class StudioOceanGpu : IDisposable
     private void Dispatch(int kernel, int x, int y, int z, ShaderResourceView? readA = null,
         ShaderResourceView? readB = null, ShaderResourceView? history = null,
         UnorderedAccessView? writeA = null, UnorderedAccessView? writeB = null, UnorderedAccessView? color = null,
-        ShaderResourceView? sprayRead = null, UnorderedAccessView? sprayWrite = null)
+        ShaderResourceView? sprayRead = null, UnorderedAccessView? sprayWrite = null,
+        ShaderResourceView? volumeRead = null, ShaderResourceView? environmentRead = null,
+        UnorderedAccessView? volumeWrite = null, UnorderedAccessView? environmentWrite = null)
     {
         var compute = _context.ComputeShader;
         compute.Set(_kernels[kernel]);
@@ -184,6 +204,10 @@ internal sealed class StudioOceanGpu : IDisposable
         if (color is not null) compute.SetUnorderedAccessView(2, color);
         if (sprayRead is not null) compute.SetShaderResource(3, sprayRead);
         if (sprayWrite is not null) compute.SetUnorderedAccessView(3, sprayWrite);
+        if (volumeRead is not null) compute.SetShaderResource(4, volumeRead);
+        if (environmentRead is not null) compute.SetShaderResource(5, environmentRead);
+        if (volumeWrite is not null) compute.SetUnorderedAccessView(4, volumeWrite);
+        if (environmentWrite is not null) compute.SetUnorderedAccessView(5, environmentWrite);
         try
         {
             _context.Dispatch(x, y, z);
@@ -198,6 +222,10 @@ internal sealed class StudioOceanGpu : IDisposable
             if (color is not null) compute.SetUnorderedAccessView(2, null);
             if (sprayRead is not null) compute.SetShaderResource(3, null);
             if (sprayWrite is not null) compute.SetUnorderedAccessView(3, null);
+            if (volumeRead is not null) compute.SetShaderResource(4, null);
+            if (environmentRead is not null) compute.SetShaderResource(5, null);
+            if (volumeWrite is not null) compute.SetUnorderedAccessView(4, null);
+            if (environmentWrite is not null) compute.SetUnorderedAccessView(5, null);
         }
     }
 
@@ -270,10 +298,9 @@ internal sealed class StudioOceanGpu : IDisposable
         var right = new Vector3(cy, 0, -sy);
         var up = Vector3.Cross(right, forward);
         var scale = MathF.Tan(Radians(pose.Camera.FieldOfView) / 2) / pose.Camera.Zoom;
-        var (ss, cs) = MathF.SinCos(Radians(ocean.SunElevation));
-        var (sa, ca) = MathF.SinCos(Radians(ocean.SunAzimuth));
+        var sun = StudioAtmosphereSun.For(scene);
         var scaleFromSound = ocean.WaveScale * (1 + ocean.AudioResponse * (.48f * signal.Bass + .52f * signal.Beat));
-        return new OceanParameters
+        var constants = new OceanParameters
         {
             Width = (uint)width, Height = (uint)height, Size = (uint)size, Log2Size = (uint)BitOperations.Log2((uint)size),
             Seed = unchecked((uint)ocean.Seed), HighQuality = quality ? 1u : 0u, SkyEnabled = scene.Sky.Enabled ? 1u : 0u,
@@ -284,13 +311,28 @@ internal sealed class StudioOceanGpu : IDisposable
             Forward = new(forward, 0),
             RightExtent = new((right * cr + up * sr) * (scale * width / height), 0),
             UpExtent = new((up * cr - right * sr) * scale, 0),
-            Sun = new(-sa * cs, ss, -ca * cs, 0),
+            Sun = new(sun.Direction, 0),
             SkyTop = new(Linear(scene.Sky.TopColor), 0),
             SkyHorizon = new(Linear(scene.Sky.HorizonColor), 0),
-            Atmosphere = new(ocean.CloudCoverage, ocean.Haze, ocean.SunIntensity, 0),
+            Atmosphere = new(ocean.CloudCoverage, ocean.Haze, sun.Intensity, 0),
             WaterTint = new(Linear(ocean.WaterColor), 0), FoamTint = new(Linear(ocean.FoamColor), 0),
-            SandTint = new(Linear(ocean.SandColor), 0), SunTint = new(Linear(ocean.SunColor), 0)
+            SandTint = new(Linear(ocean.SandColor), 0), SunTint = new(sun.Color, 0)
         };
+        if (scene.Sky.Volumetrics is { } volume && StudioVolumetricField.IsActive(volume))
+        {
+            var (columns, rows) = StudioVolumetricRenderer.Resolution(width, height, quality);
+            var clouds = StudioVolumetricField.HasClouds(volume);
+            var shafts = volume.LightShaftsEnabled && volume.ShaftStrength > 0;
+            var wind = StudioVolumetricField.Wind(volume, seconds);
+            constants.VolumeFlags = (clouds ? 1u : 0u) | (shafts ? 2u : 0u);
+            constants.VolumeColumns = (uint)columns;
+            constants.VolumeRows = (uint)rows;
+            constants.VolumeSeed = unchecked((uint)volume.Seed);
+            constants.VolumeLayer = new(volume.Altitude, volume.Thickness, .31f / volume.CloudScale, volume.Density * 1.85f);
+            constants.VolumeWeather = new(volume.Coverage, volume.ShaftStrength, wind.X, wind.Y);
+            constants.VolumeEnvironmentSize = quality ? new(160, 80, 0, 0) : new(96, 48, 0, 0);
+        }
+        return constants;
     }
 
     private static float Radians(float degrees) => degrees * MathF.PI / 180;
@@ -318,6 +360,7 @@ internal sealed class StudioOceanGpu : IDisposable
         _frameView?.Dispose();
         _frame?.Dispose();
         _spray?.Dispose();
+        _volume?.Dispose();
         _staging?.Dispose();
         _parameters?.Dispose();
         _sampler?.Dispose();
@@ -341,6 +384,36 @@ internal sealed class StudioOceanGpu : IDisposable
         internal uint Seed, HighQuality, SkyEnabled, Padding;
         internal Vector4 Surface, Wind, Material, Eye, Forward, RightExtent, UpExtent, Sun, SkyTop, SkyHorizon, Atmosphere;
         internal Vector4 WaterTint, FoamTint, SandTint, SunTint;
+        internal uint VolumeColumns, VolumeRows, VolumeSeed, VolumeFlags;
+        internal Vector4 VolumeLayer, VolumeWeather, VolumeEnvironmentSize;
+    }
+
+    private sealed class VolumeFields : IDisposable
+    {
+        internal VolumeFields(Device device, (int Width, int Height, int EnvironmentWidth, int EnvironmentHeight) size)
+        {
+            Size = size;
+            View = new Field(device, size.Width, size.Height, 1, Format.R32G32B32A32_Float);
+            try
+            {
+                Environment = new Field(device, size.EnvironmentWidth, size.EnvironmentHeight, 1, Format.R32G32B32A32_Float);
+            }
+            catch
+            {
+                View.Dispose();
+                throw;
+            }
+        }
+
+        internal (int Width, int Height, int EnvironmentWidth, int EnvironmentHeight) Size { get; }
+        internal Field View { get; }
+        internal Field Environment { get; }
+
+        public void Dispose()
+        {
+            View.Dispose();
+            Environment.Dispose();
+        }
     }
 
     private sealed class Field : IDisposable

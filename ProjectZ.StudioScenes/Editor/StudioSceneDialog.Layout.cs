@@ -107,13 +107,55 @@ public sealed partial class StudioSceneDialog
 
     private void DrawInspector(ProjectZPainter canvas, int x, int width)
     {
-        var tabWidth = (width - (PageNames.Length - 1) * 5) / PageNames.Length;
+        const int tabGap = 4;
+        const int tabPitch = 36;
+        Span<int> tabMinimums = stackalloc int[PageNames.Length];
+        var compactLabels = false;
+        var totalMinimum = 0;
+        string PageLabel(int index) => index switch
+        {
+            1 when Scene.HasOcean => "Ocean",
+            2 when compactLabels => "Maps",
+            _ => PageNames[index]
+        };
         for (var index = 0; index < PageNames.Length; index++)
         {
-            var page = index;
-            var tab = new Rectangle(x + index * (tabWidth + 5), 99, tabWidth, 31);
-            DrawButton(canvas, $"tab-{index}", index == 1 && Scene.HasOcean ? "Ocean" : PageNames[index], tab,
-                () => SelectPage(page), active: index == _page, style: StudioTextStyle.Small);
+            tabMinimums[index] = (int)MathF.Ceiling(canvas.MeasureText(PageLabel(index), StudioTextStyle.Small).X) + 8;
+            totalMinimum += tabMinimums[index];
+        }
+
+        var singleRowSpan = width - (PageNames.Length - 1) * tabGap;
+        if (singleRowSpan < totalMinimum)
+        {
+            compactLabels = true;
+            var compactMinimum = (int)MathF.Ceiling(canvas.MeasureText(PageLabel(2), StudioTextStyle.Small).X) + 8;
+            totalMinimum += compactMinimum - tabMinimums[2];
+            tabMinimums[2] = compactMinimum;
+        }
+
+        var tabsOnFirstRow = singleRowSpan >= totalMinimum ? PageNames.Length : (PageNames.Length + 1) / 2;
+        if (tabsOnFirstRow < PageNames.Length)
+            _settingsArea = new Rectangle(_settingsArea.X, _settingsArea.Y + tabPitch, _settingsArea.Width, _settingsArea.Height - tabPitch);
+
+        for (var firstTab = 0; firstTab < PageNames.Length; firstTab += tabsOnFirstRow)
+        {
+            var count = Math.Min(tabsOnFirstRow, PageNames.Length - firstTab);
+            var rowSpan = width - (count - 1) * tabGap;
+            var rowMinimum = 0;
+            for (var column = 0; column < count; column++) rowMinimum += tabMinimums[firstTab + column];
+
+            var usedMinimum = 0;
+            var tabOffset = 0;
+            for (var column = 0; column < count; column++)
+            {
+                var page = firstTab + column;
+                usedMinimum += tabMinimums[page];
+                var tabEnd = usedMinimum + (rowSpan - rowMinimum) * (column + 1) / count;
+                var tab = new Rectangle(x + tabOffset + column * tabGap, 99 + firstTab / tabsOnFirstRow * tabPitch, tabEnd - tabOffset, 31);
+                tabOffset = tabEnd;
+                DrawButton(canvas, $"tab-{page}", PageLabel(page), tab,
+                    () => SelectPage(page), active: page == _page, style: StudioTextStyle.Small);
+            }
         }
 
         canvas.Panel(_settingsArea, Surface, Border, 9);

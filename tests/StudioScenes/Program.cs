@@ -42,6 +42,17 @@ internal static class Program
                 TerrainMaterialSmoke.Run(terrainFixture);
                 return 0;
             }
+            if (args.Length is 2 or 3 && args[0] == "--lighting-preview" && args.Skip(1).All(Path.IsPathFullyQualified))
+            {
+                var frame = StudioLightingSmoke.Run(Path.GetDirectoryName(args[1])!, args.ElementAtOrDefault(2));
+                SavePng(args[1], frame, StudioLightingSmoke.PreviewWidth, StudioLightingSmoke.PreviewHeight);
+                return 0;
+            }
+            if (args is ["--volumetric-clouds", var atmosphereOutput] && Path.IsPathFullyQualified(atmosphereOutput))
+            {
+                StudioVolumetricSmoke.Run(atmosphereOutput);
+                return 0;
+            }
             if (args.Length is 2 or 3 && args[0] == "--landscape-preview" && Path.IsPathFullyQualified(args[1]))
             {
                 const int width = 1920, height = 1080;
@@ -73,6 +84,7 @@ internal static class Program
 
             CheckCameraMotion();
             CheckTerrain(args.ElementAtOrDefault(1));
+            StudioLightingSmoke.Run(args[0]);
             EndlessChunkSmoke.Run();
             TerrainMaterialSmoke.Run(Path.Combine(args[0], "terrain-materials"));
             SpectralOceanSmoke.Run();

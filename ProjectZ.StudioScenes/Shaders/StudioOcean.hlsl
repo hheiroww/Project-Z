@@ -30,17 +30,27 @@ cbuffer Frame : register(b0)
     float4 FoamTint;
     float4 SandTint;
     float4 SunTint;
+    uint VolumeColumns, VolumeRows, VolumeSeed, VolumeFlags;
+    float4 VolumeLayer;
+    float4 VolumeWeather;
+    float4 VolumeEnvironmentSize;
 };
 
 Texture2DArray<float4> ReadA : register(t0);
 Texture2DArray<float4> ReadB : register(t1);
 Texture2DArray<float4> FoamHistory : register(t2);
 Texture2D<uint> SprayInput : register(t3);
+Texture2D<float4> VolumeTexture : register(t4);
+Texture2D<float4> VolumeEnvironmentTexture : register(t5);
 RWTexture2DArray<float4> WriteA : register(u0);
 RWTexture2DArray<float4> WriteB : register(u1);
 RWTexture2D<unorm float4> Output : register(u2);
 RWTexture2D<uint> SprayOutput : register(u3);
+RWTexture2D<float4> VolumeOutput : register(u4);
+RWTexture2D<float4> VolumeEnvironmentOutput : register(u5);
 SamplerState FieldSampler : register(s0);
+
+// StudioVolumetricClouds.hlsl
 
 uint Hash(uint x)
 {
@@ -265,7 +275,7 @@ float3 Sky(float3 ray, bool detailed, bool sunDisk)
     float air = 0.19 * pow(alignment, 12.0) + 0.27 * pow(alignment, 76.0);
     float solar = smoothstep(0.99950, 0.99984, alignment) * 6.0 + pow(alignment, 1150.0) * 0.93;
     sky += sunColor * (air * daylight);
-    if (detailed && elevation > 0.025 && Atmosphere.x > 0.0)
+    if (detailed && elevation > 0.025 && Atmosphere.x > 0.0 && (VolumeFlags & 1u) == 0u)
     {
         float2 xy = ray.xz * (3.6 / (elevation + 0.078)) + float2(5.15, 9.8);
         xy = mul(float2x2(0.94, 0.34, -0.34, 0.94), xy) * float2(0.90, 1.1);
@@ -537,8 +547,11 @@ float3 Water(float3 ray, out float distance)
         * Beckmann(nh, roughness) * nl / max(0.045, 4.0 * Sun.y);
     float daylight = smoothstep(-0.025, 0.11, Sun.y) * Atmosphere.z;
 
-    float3 reflection = Sky(float3(reflectDirection.x, abs(reflectDirection.y), reflectDirection.z), false, false);
-    if (HighQuality != 0u && footprint < 0.29 && reflectDirection.y > 0.12)
+    float3 reflectedSkyRay = float3(reflectDirection.x, abs(reflectDirection.y), reflectDirection.z);
+    float3 reflection = Sky(reflectedSkyRay, false, false);
+    if ((VolumeFlags & 1u) != 0u)
+        reflection = ReflectCloudVolume(reflectedSkyRay, reflection);
+    else if (HighQuality != 0u && footprint < 0.29 && reflectDirection.y > 0.12)
         reflection = lerp(reflection, Sky(reflectDirection, true, false), 0.23);
     float3 water = lerp(TransmittedLight(throughView, hit, displacement.y, foam, footprint, daylight), reflection, fresnel);
 
@@ -580,6 +593,11 @@ void RenderCS(uint3 id : SV_DispatchThreadID)
     else
         linearColor = Sky(ray, true, true);
     float alpha = (water || SkyEnabled != 0u) ? 1.0 : 0.0;
+    if (VolumeFlags != 0u && alpha > 0.0)
+    {
+        float4 medium = ScreenVolume(uv, water);
+        linearColor = linearColor * medium.w + medium.rgb;
+    }
     float3 color = Display(linearColor) * alpha;
     if (Material.w > 0.0)
     {

@@ -38,6 +38,14 @@ Fog blends distant ground and water into the sky or transparent background. The 
 
 Choose Flythrough, Orbit, or Keyframes on the Path page. The beat grid snaps authored keys. Playback interpolates camera orientation, position, zoom, and field of view between those keys. When a host supplies track tempo or beat position, Sync to track lets the camera follow it.
 
+## Lighting and atmosphere
+
+Open **Lighting** to set ambient strength and exposure or add up to four colored directional lights. Each light has a stable automation slot, heading, elevation, intensity, and shadow switch. New landscapes start with a sun and a lower ambient fill. Saved scenes with no authored lighting rig use their original lighting.
+
+Terrain and model scenes trace short rays through the raster depth buffer for contact shadows, reflections, and one indirect bounce. The renderer samples at reduced resolution and filters across nearby pixels with similar depth. These rays use visible geometry, and reflections that leave the frame sample the sky. Choose Fast for preview, Balanced or High for more samples, or Disabled for direct lighting alone.
+
+**Clouds and shafts** gives the scene a moving volume with adjustable coverage, density, altitude, thickness, and wind. Light scatters through the atmosphere and is attenuated as it travels through the clouds. Independent cloud and shaft controls let you tune the result. Terrain and model views composite the volume using scene depth, and the ocean also samples the volume for reflected light. The first enabled directional light drives the ocean sun and the atmosphere when a lighting rig is active.
+
 ## Open ocean
 
 Choose **Open ocean** in the 3D Scene Editor or start with `StudioScene.CreateOcean()`. Preview and export share the Direct3D 11 compute pipeline for four directional wave cascades, a two-dimensional inverse FFT, choppy displacement, and Jacobian foam. The water shader uses Fresnel reflection, Beckmann sunlight, and crest scattering. The **Ocean** tab exposes FFT resolution, wind, depth, foam, audio response, eye height, sun, cloud coverage, and atmospheric haze. The software fallback uses the same scene settings when a supported device is unavailable.
