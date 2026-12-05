@@ -9,5 +9,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Project Z Windows.vbproj" />
+    <ProjectReference Include="../../Project Z Vector Text/ProjectZ.VectorText.csproj" />
   </ItemGroup>
 </Project>

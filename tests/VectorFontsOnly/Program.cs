@@ -3,6 +3,7 @@ using System.IO;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Content;
 using ProjectZ.Shared.Content;
+using ProjectZ.VectorText;
 
 internal static class Program
 {
@@ -103,6 +104,20 @@ internal static class Program
                 && custom.FilePath.Equals(customFile, StringComparison.OrdinalIgnoreCase)
                 && custom.Measure("123abc").X > 0,
                 "explicit custom font files preserve their registered identity and metrics");
+            var thin = CompiledFont.ForRobotoWeight(100);
+            var light = CompiledFont.ForRobotoWeight(300);
+            var thinO = thin.GetContours("O", 72);
+            var lightO = light.GetContours("O", 72);
+            Require(thinO.Length == 2 && lightO.Length == 2 && !thinO[0].SequenceEqual(lightO[0]),
+                "bundled Roboto weights retain distinct contours and the counter of O");
+            Require(resources.TryGetVectorFont(ContentContainer.SystemFontName("Roboto", 300, 24), out var roboto)
+                && roboto.FamilyName == "Roboto" && roboto.FilePath is null && roboto.Measure("SocketJack").X > 0,
+                "Roboto resolves to the bundled map without an installed font");
+            using var converted = new MemoryStream(VectorFontMapConverter.Convert(customFile));
+            var map = CompiledFont.LoadMap(converted);
+            Require(map.SupportsText("Vector Font O") && map.GetContours("O", 72).Length == 2
+                && Math.Abs(map.Measure("123abc", 16 * 96f / 72).X - custom.Measure("123abc").X) < 1,
+                "local TrueType round-trip preserves counters, Unicode and advances");
             Require(!resources.TryGetVectorFont(null!, out invalid) && invalid is null,
                 "missing font names fail resolution without dictionary exceptions");
             resources.LoadAllContent();
