@@ -27,6 +27,33 @@ Require(!raw.Contains("technique", StringComparison.Ordinal) && raw.Contains("re
 CompilePixelShader(raw);
 Console.WriteLine("PASS D3DCompile accepts ProjectZVideoShader, including source texture and time/texel-size parameters");
 
+var namedGraph = ShaderDocument.Create();
+var namedColor = ShaderNodes.Create("Color", 200, 180);
+var namedOutput = namedGraph.Nodes.Single(node => node.Kind == "Output");
+namedColor.Values[0] = .25;
+namedGraph.Nodes.Add(namedColor);
+namedGraph.Connections.Clear();
+namedGraph.Connections.Add(new() { Source = namedColor.Id, Target = namedOutput.Id, Input = "Color" });
+Require(namedGraph.SetAutomationName(namedColor, 2, "Blue_Channel") &&
+    namedGraph.SetAutomationName(namedColor, 0, "Red_Channel") &&
+    !namedGraph.SetAutomationName(namedColor, 1, "red_channel") &&
+    !namedGraph.SetAutomationName(namedColor, 1, "bad name"),
+    "numeric node values accept distinct automation identifiers");
+var restoredNamed = ShaderDocument.Parse(namedGraph.ToJson());
+var videoParameters = ShaderGenerator.GetVideoAutomationParameters(restoredNamed);
+Require(videoParameters.Length == 2 && videoParameters[0] == new ShaderVideoAutomationParameter(0, namedColor.Id, 0, "Red_Channel", .25) &&
+    videoParameters[1] == new ShaderVideoAutomationParameter(1, namedColor.Id, 2, "Blue_Channel", 1),
+    "shader automation names and stable slots survived graph exchange");
+var parameterized = ShaderGenerator.GenerateVideoShader(restoredNamed);
+Require(parameterized.Contains("ProjectZVideoAutomation : register(b1)", StringComparison.Ordinal) &&
+    parameterized.Contains("ProjectZAutomationValues[0][0] : 0.25", StringComparison.Ordinal) &&
+    !ShaderGenerator.Generate(restoredNamed).Contains("ProjectZVideoAutomation", StringComparison.Ordinal),
+    "video parameters preserve authored defaults in unbound hosts and the standalone preview");
+CompilePixelShader(parameterized);
+Require(namedGraph.SetAutomationName(namedColor, 0, "") && namedGraph.SetAutomationName(namedColor, 2, "") &&
+    namedColor.AutomationNames is null, "clearing the last automation name restores the original graph representation");
+Console.WriteLine("PASS named shader automation variables round-trip and compile with their authored defaults");
+
 Reject(() => ShaderDocument.Parse(json + new string(' ', ShaderDocument.MaximumGraphBytes)), "graph parser enforces the UTF-8 transfer cap");
 Reject(() => ShaderDocument.Parse("{\"Nodes\": [], \"Connections\": []}"), "graph parser runs the existing validation");
 var limitGraph = json.PadRight(ShaderDocument.MaximumGraphBytes);
@@ -56,6 +83,7 @@ var presetTool = Environment.GetEnvironmentVariable("PROJECTZ_PRESET_TEST_COMPIL
 var presetStage = Environment.GetEnvironmentVariable("PROJECTZ_PRESET_TEST_STAGE");
 await CheckPresets(presetTool, presetStage);
 await CheckSurfaceMaterials(presetTool, presetStage);
+CheckPresetThumbnails();
 await CheckRealtime(
     Environment.GetEnvironmentVariable("PROJECTZ_REALTIME_TEST_COMPILER") ?? presetTool,
     Environment.GetEnvironmentVariable("PROJECTZ_REALTIME_TEST_STAGE") ?? presetStage);
@@ -185,6 +213,43 @@ static async Task CheckRealtime(string? compiler, string? staging)
         "a compatible local managed entry manifest takes preference");
     Console.WriteLine("PASS live audio uniforms and macro nodes, reusable graphs, hosted dependencies, and three audio presets" +
         (compiler is null ? "" : " compiled for DirectX 11 and 12"));
+}
+
+static void CheckPresetThumbnails()
+{
+    var catalog = ShaderPresets.Realtime.Concat(ShaderPresets.All).Concat(SurfaceMaterials.Presets).ToArray();
+    var thumbnails = typeof(Shaders).Assembly.GetType("ProjectZ.Windows.ShaderEditing.ShaderPresetThumbnails", throwOnError: true)!;
+    const BindingFlags member = BindingFlags.Static | BindingFlags.NonPublic;
+    var tile = thumbnails.GetMethod("CreateTile", member)!;
+    var atlas = thumbnails.GetMethod("CreateAtlas", member)!;
+    var size = (Microsoft.Xna.Framework.Point)thumbnails.GetMethod("AtlasSize", member)!.Invoke(null, [catalog.Length])!;
+    var bounds = thumbnails.GetMethod("TileBounds", member)!;
+    var packed = (Microsoft.Xna.Framework.Color[])atlas.Invoke(null, [catalog])!;
+    var identities = new HashSet<string>();
+    for (int index = 0; index < catalog.Length; index++)
+    {
+        var preset = catalog[index];
+        var swatch = (Microsoft.Xna.Framework.Color[])tile.Invoke(null, [preset])!;
+        var rectangle = (Microsoft.Xna.Framework.Rectangle)bounds.Invoke(null, [index])!;
+        if (rectangle.Width != 48 || rectangle.Height != 48 || swatch.Length != 48 * 48 ||
+            swatch.Any(pixel => pixel.A != 255) || swatch.Distinct().Count() < 12)
+            throw new InvalidOperationException($"{preset.Name} has no usable 48×48 swatch.");
+        byte[] data = MemoryMarshal.AsBytes(swatch.AsSpan()).ToArray();
+        if (!identities.Add(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data))))
+            throw new InvalidOperationException($"{preset.Name} repeats an existing preset swatch.");
+        for (int y = 0; y < 48; y++)
+        {
+            int offset = (rectangle.Y + y) * size.X + rectangle.X;
+            if (!swatch.AsSpan(y * 48, 48).SequenceEqual(packed.AsSpan(offset, 48)) ||
+                packed[offset - 1] != swatch[y * 48] || packed[offset + 48] != swatch[y * 48 + 47])
+                throw new InvalidOperationException($"{preset.Name} does not preserve its pixels and gutters in the shared atlas.");
+        }
+    }
+    using var layout = typeof(Shaders).Assembly.GetManifestResourceStream("ProjectZ.ShaderEditing.ShaderEditorWindow.xaml")!;
+    var markup = System.Xml.Linq.XDocument.Load(layout);
+    var results = markup.Descendants().Single(element => element.Attributes().Any(attribute => attribute.Value == "PresetResults"));
+    Require((int)results.Attribute("ItemHeight")! >= 64 && (int)results.Attribute("Height")! >= 320,
+        $"all {catalog.Length} presets have distinct opaque 48×48 swatches and five complete rows fit the native browser");
 }
 
 static async Task CheckPresets(string? compiler, string? staging)
