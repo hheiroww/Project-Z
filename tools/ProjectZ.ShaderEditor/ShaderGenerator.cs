@@ -5,6 +5,8 @@ using System.Text.RegularExpressions;
 
 namespace ProjectZ.ShaderEditor;
 
+public sealed record ShaderVideoAutomationParameter(int Slot, Guid NodeId, int ParameterIndex, string Name, double DefaultValue);
+
 public static class ShaderGenerator
 {
     public static string Generate(ShaderDocument document) => document.IsSurface
@@ -15,6 +17,26 @@ public static class ShaderGenerator
     public static string GenerateVideoShader(ShaderDocument document) => document.IsSurface
         ? throw new InvalidDataException("A material graph needs the 3D surface shader.")
         : Generate(document, video: true);
+
+    public static ShaderVideoAutomationParameter[] GetVideoAutomationParameters(ShaderDocument document)
+    {
+        document.Validate();
+        return ReadVideoAutomationParameters(document);
+    }
+
+    private static ShaderVideoAutomationParameter[] ReadVideoAutomationParameters(ShaderDocument document)
+    {
+        var parameters = new List<ShaderVideoAutomationParameter>();
+        foreach (var node in document.Nodes)
+        {
+            if (node.AutomationNames is null)
+                continue;
+            for (var index = 0; index < node.AutomationNames.Length; index++)
+                if (node.AutomationNames[index] is { } name)
+                    parameters.Add(new(parameters.Count, node.Id, index, name, node.Values[index]));
+        }
+        return parameters.ToArray();
+    }
 
     private static string Generate(ShaderDocument document, bool video)
     {
@@ -34,6 +56,11 @@ public static class ShaderGenerator
         }
 
         var source = new StringBuilder(video ? VideoHeader : XamlHeader);
+        var automation = video
+            ? ReadVideoAutomationParameters(document).ToDictionary(parameter => (parameter.NodeId, parameter.ParameterIndex))
+            : new Dictionary<(Guid, int), ShaderVideoAutomationParameter>();
+        if (automation.Count > 0)
+            source.AppendLine().AppendLine().Append(VideoAutomationHeader);
         source.AppendLine().AppendLine().Append(SharedFunctions);
         source.AppendLine().AppendLine();
         var body = new StringBuilder();
@@ -66,7 +93,7 @@ public static class ShaderGenerator
             }
             else
             {
-                expression = definition.Expression!(inputs, node.Values.Select(FormatNumber).ToArray());
+                expression = definition.Expression!(inputs, node.Values.Select((value, index) => Parameter(node, index, value)).ToArray());
             }
             body.AppendLine($"    {TypeName(type)} {name} = {expression}; // {definition.Label}");
             outputs.Add(node.Id, (name, type));
@@ -88,6 +115,14 @@ public static class ShaderGenerator
             body.AppendLine("}");
         }
         return source.Append(body).ToString();
+
+        string Parameter(ShaderNode node, int index, double value)
+        {
+            var literal = FormatNumber(value);
+            if (!automation.TryGetValue((node.Id, index), out var parameter))
+                return literal;
+            return $"(ProjectZAutomationEnabled != 0 ? ProjectZAutomationValues[{parameter.Slot / 4}][{parameter.Slot % 4}] : {literal})";
+        }
 
         string Resolve(ShaderNode node, ShaderPort port)
         {
@@ -163,6 +198,15 @@ public static class ShaderGenerator
             float Padding;
         };
         #define SAMPLE_SOURCE(uv) SourceTexture.Sample(SourceSampler, uv)
+        """;
+
+    private const string VideoAutomationHeader = """
+        cbuffer ProjectZVideoAutomation : register(b1)
+        {
+            uint ProjectZAutomationEnabled;
+            float3 ProjectZAutomationPadding;
+            float4 ProjectZAutomationValues[16];
+        };
         """;
 
     internal const string SharedFunctions = """

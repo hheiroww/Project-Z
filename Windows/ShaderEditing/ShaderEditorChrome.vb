@@ -15,6 +15,15 @@ Namespace Windows.ShaderEditing
         Private Sub New()
         End Sub
 
+        Friend Shared Function CreateAppearance(windowSettings As WindowAppearanceSettings) As WindowAppearanceSettings
+            Dim settings = windowSettings.Copy()
+            settings.BackgroundColor = New Color(11, 16, 24)
+            settings.SurfaceColor = New Color(20, 30, 44)
+            settings.TextColor = New Color(231, 239, 251)
+            settings.AccentColor = New Color(81, 145, 226)
+            Return settings
+        End Function
+
         Friend Shared Function LoadView(scene As Scene, name As String, ByRef parser As SceneXamlParser) As SceneElement
             parser = New SceneXamlParser(scene)
             parser.RegisterFactory("DragNumberBox", Function(xml) New DragNumberBox(scene) With {

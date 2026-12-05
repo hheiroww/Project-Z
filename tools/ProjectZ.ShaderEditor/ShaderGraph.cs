@@ -18,6 +18,8 @@ public sealed class ShaderNode
     public double X { get; set; }
     public double Y { get; set; }
     public double[] Values { get; set; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string?[]? AutomationNames { get; set; }
 }
 
 public sealed class ShaderConnection
@@ -32,6 +34,7 @@ public sealed class ShaderDocument
     private const int CurrentVersion = 1;
     public const int MaximumGraphBytes = 256 * 1024;
     public const double MaximumNodeCoordinate = 1_000_000;
+    public const int MaximumAutomationParameters = 64;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -97,6 +100,34 @@ public sealed class ShaderDocument
 
     public void Validate() => GetEvaluationOrder();
 
+    /// <summary>Names one value for a video host, or removes the name when given empty text.</summary>
+    public bool SetAutomationName(ShaderNode node, int parameterIndex, string? name)
+    {
+        if (IsSurface || !Nodes.Contains(node) || (uint)parameterIndex >= node.Values.Length)
+            return false;
+        name = name?.Trim();
+        if (string.IsNullOrEmpty(name))
+            name = null;
+        var existing = node.AutomationNames?[parameterIndex];
+        if (name == existing)
+            return true;
+        if (name is not null)
+        {
+            if (!ValidAutomationName(name))
+                return false;
+            var names = Nodes.SelectMany(candidate => candidate.AutomationNames ?? [])
+                .OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (existing is not null)
+                names.Remove(existing);
+            if (names.Count >= MaximumAutomationParameters || !names.Add(name))
+                return false;
+        }
+        var fields = node.AutomationNames ?? new string?[node.Values.Length];
+        fields[parameterIndex] = name;
+        node.AutomationNames = fields.Any(value => value is not null) ? fields : null;
+        return true;
+    }
+
     internal List<ShaderNode> GetEvaluationOrder()
     {
         if (Version != CurrentVersion)
@@ -107,6 +138,8 @@ public sealed class ShaderDocument
         var nodes = new Dictionary<Guid, ShaderNode>();
         var incoming = new Dictionary<Guid, int>();
         var outgoing = new Dictionary<Guid, List<Guid>>();
+        var automationNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var isSurface = IsSurface;
         int outputCount = 0;
 
         foreach (var node in Nodes)
@@ -118,6 +151,14 @@ public sealed class ShaderDocument
                 node.Values is null || node.Values.Length != definition.Parameters.Count ||
                 node.Values.Any(value => !double.IsFinite(value) || Math.Abs(value) > float.MaxValue))
                 throw new InvalidDataException($"The {definition.Label} node has invalid properties.");
+            if (node.AutomationNames is { } exposed)
+            {
+                if (isSurface || exposed.Length != node.Values.Length)
+                    throw new InvalidDataException("Video automation names must correspond to the node's numeric parameters.");
+                foreach (var name in exposed.OfType<string>())
+                    if (!ValidAutomationName(name) || !automationNames.Add(name) || automationNames.Count > MaximumAutomationParameters)
+                        throw new InvalidDataException("Video automation needs unique names with up to 32 letters, digits or underscores.");
+            }
             if (IsOutputKind(node.Kind))
                 outputCount++;
             incoming.Add(node.Id, 0);
@@ -158,6 +199,9 @@ public sealed class ShaderDocument
     public static bool IsOutputKind(string kind) => kind is "Output" or "SurfaceOutput";
 
     private static bool ValidCoordinate(double value) => double.IsFinite(value) && Math.Abs(value) <= MaximumNodeCoordinate;
+    private static bool ValidAutomationName(string name) =>
+        name.Length is > 0 and <= 32 && (char.IsAsciiLetter(name[0]) || name[0] == '_') &&
+        name.All(character => char.IsAsciiLetterOrDigit(character) || character == '_');
 }
 
 public sealed record ShaderPort(string Name, ShaderValueType Type)

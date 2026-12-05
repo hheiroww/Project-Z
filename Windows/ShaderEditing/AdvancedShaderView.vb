@@ -284,6 +284,7 @@ Namespace Windows.ShaderEditing
                 End If
                 For index = 0 To definition.Parameters.Count - 1
                     AddParameter(node, index, definition.Parameters(index).Name)
+                    If Not document.IsSurface Then AddAutomationName(node, index)
                 Next
                 If definition.HasExpression Then
                     AddCaption("HLSL expression")
@@ -314,7 +315,8 @@ Namespace Windows.ShaderEditing
                                        If rebuildingInspector OrElse document Is Nothing OrElse Not document.Nodes.Contains(node) OrElse read() = box.Text Then Return
                                        Dim previous = read()
                                        write(box.Text)
-                                       If previous = read() Then Return
+                                       box.Text = read()
+                                       If previous = box.Text Then Return
                                        graph.UpdateCards()
                                        NotifyChanged()
                                    End Sub
@@ -326,6 +328,18 @@ Namespace Windows.ShaderEditing
                                          If key = Keys.Escape Then box.Text = read()
                                      End Sub
             inspector.Children.Add(box)
+        End Sub
+
+        Private Sub AddAutomationName(node As ShaderNode, index As Integer)
+            Dim read As Func(Of String) = Function() If(node.AutomationNames?(index), String.Empty)
+            AddCaption("Automation name (optional)", True)
+            AddTextField(node, read(), False, read,
+                Sub(value)
+                    If Not document.SetAutomationName(node, index, value) Then
+                        graphStatus.Text = "Use a unique automation name of up to 32 letters, digits or underscores."
+                        scene.RequestRender()
+                    End If
+                End Sub)
         End Sub
 
         Private Sub AddParameter(node As ShaderNode, index As Integer, label As String)
