@@ -94,6 +94,15 @@ Namespace [Shared].Content
             If Not Single.IsFinite(pointSize) OrElse pointSize <= 0 OrElse pointSize > 512 Then Throw New ArgumentOutOfRangeException(NameOf(pointSize))
             If weight < 1 OrElse weight > 999 Then Throw New ArgumentOutOfRangeException(NameOf(weight))
             emSize = pointSize * 96.0 / 72.0
+            If String.Equals(familyName, "Roboto", StringComparison.OrdinalIgnoreCase) Then
+                compiled = CompiledFont.ForRobotoWeight(weight)
+                Me.FamilyName = "Roboto"
+                LineSpacing = CInt(Math.Ceiling(compiled.LineHeight * emSize))
+#If WINDOWS Then
+                face = New Media.Typeface("Arial")
+#End If
+                Return
+            End If
             customFace = Provider?.FromFamily(familyName, weight, pointSize)
             If customFace IsNot Nothing Then
                 Me.FamilyName = customFace.FamilyName
@@ -129,9 +138,23 @@ Namespace [Shared].Content
 
         Public Sub New(path As String, pointSize As Single)
             If Not Single.IsFinite(pointSize) OrElse pointSize <= 0 OrElse pointSize > 512 Then Throw New ArgumentOutOfRangeException(NameOf(pointSize))
+            Dim fullPath = IO.Path.GetFullPath(path)
+            If IO.Path.GetExtension(fullPath).Equals(".pzfont", StringComparison.OrdinalIgnoreCase) Then
+                FilePath = fullPath
+                Using stream = IO.File.OpenRead(FilePath)
+                    compiled = CompiledFont.LoadMap(stream)
+                End Using
+                emSize = pointSize * 96.0 / 72.0
+                Me.FamilyName = IO.Path.GetFileNameWithoutExtension(FilePath)
+                LineSpacing = CInt(Math.Ceiling(compiled.LineHeight * emSize))
+#If WINDOWS Then
+                face = New Media.Typeface("Arial")
+#End If
+                Return
+            End If
             Dim provider = VectorFont.Provider
             If provider IsNot Nothing Then
-                customFace = provider.FromFile(IO.Path.GetFullPath(path), pointSize)
+                customFace = provider.FromFile(fullPath, pointSize)
                 If customFace IsNot Nothing Then
                     FilePath = customFace.FilePath
                     Me.FamilyName = customFace.FamilyName
@@ -140,8 +163,7 @@ Namespace [Shared].Content
                 End If
             End If
 #If WINDOWS Then
-            If pointSize <= 0 Then Throw New ArgumentOutOfRangeException(NameOf(pointSize))
-            FilePath = IO.Path.GetFullPath(path)
+            FilePath = fullPath
             If Not IO.File.Exists(FilePath) Then Throw New IO.FileNotFoundException("Font file not found.", FilePath)
             Dim glyphFace As New Media.GlyphTypeface(New Uri(FilePath))
             Dim familyName = glyphFace.FamilyNames.Values.First()

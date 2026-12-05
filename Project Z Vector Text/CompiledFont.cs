@@ -6,16 +6,21 @@ using LibTessDotNet;
 
 namespace ProjectZ.VectorText;
 
-/// <summary>ProjectZ Sans curves and metrics compiled into this assembly, without font containers or atlases.</summary>
+/// <summary>Project-Z vector font curves and metrics without a system font or bitmap atlas.</summary>
 public sealed class CompiledFont
 {
     public const string FamilyName = "ProjectZ Sans";
+    private const int MaximumFaceBytes = 32 * 1024 * 1024;
     private static readonly Lazy<CompiledFont[]> Faces = new(ReadFaces);
+    private static readonly Lazy<CompiledFont> RobotoThin = new(() => ReadEmbeddedMap("RobotoThin"));
+    private static readonly Lazy<CompiledFont> RobotoLight = new(() => ReadEmbeddedMap("RobotoLight"));
     public static CompiledFont ForWeight(int weight) => Faces.Value[weight >= 650 ? 2 : weight >= 550 ? 1 : 0];
+    public static CompiledFont ForRobotoWeight(int weight) => (weight >= 200 ? RobotoLight : RobotoThin).Value;
     private readonly float units, ascent;
     private readonly Glyph[] glyphs;
     private readonly Dictionary<int, ushort> characters;
     private readonly Kerning[] kerning;
+    private readonly ConcurrentDictionary<ushort, Vector2[][]> contours = new();
     private readonly ConcurrentDictionary<ushort, float[]> triangles = new();
     public float LineHeight { get; }
     public int GlyphCount => glyphs.Length;
@@ -46,50 +51,123 @@ public sealed class CompiledFont
     {
         units = reader.ReadUInt16(); ascent = reader.ReadInt16();
         var descent = reader.ReadInt16(); var gap = reader.ReadInt16();
+        if (units == 0 || ascent - descent + gap <= 0) throw new InvalidDataException("Invalid font metrics.");
         LineHeight = (ascent - descent + gap) / units;
-        glyphs = new Glyph[reader.ReadUInt16()];
+        int glyphCount = ReadCount(reader, reader.ReadUInt16(), 4);
+        if (glyphCount == 0) throw new InvalidDataException("A font map must contain at least one glyph.");
+        glyphs = new Glyph[glyphCount];
         for (int i = 0; i < glyphs.Length; i++)
         {
             var glyph = glyphs[i] = new Glyph { Advance = reader.ReadUInt16() };
-            int count = reader.ReadUInt16();
+            int count = ReadCount(reader, reader.ReadUInt16(), 1);
             for (int c = 0; c < count; c++)
             {
                 byte kind = reader.ReadByte();
+                if (kind > 4) throw new InvalidDataException("Unknown vector outline command.");
                 int length = kind == 4 ? 0 : kind == 2 ? 3 : kind == 3 ? 2 : 1;
                 var points = new Vector2[length];
-                for (int p = 0; p < length; p++) points[p] = new Vector2(reader.ReadSingle(), reader.ReadSingle());
+                for (int p = 0; p < length; p++)
+                {
+                    float x = reader.ReadSingle(), y = reader.ReadSingle();
+                    if (!float.IsFinite(x) || !float.IsFinite(y) || Math.Abs(x) > 1_000_000 || Math.Abs(y) > 1_000_000)
+                        throw new InvalidDataException("Invalid vector outline coordinate.");
+                    points[p] = new Vector2(x, y);
+                }
                 glyph.Commands.Add((kind, points));
             }
         }
-        int charactersCount = checked((int)reader.ReadUInt32());
+        int charactersCount = ReadCount(reader, reader.ReadUInt32(), 6);
+        if (charactersCount > 0x110000) throw new InvalidDataException("Invalid Unicode map size.");
         characters = new Dictionary<int, ushort>(charactersCount);
-        for (int i = 0; i < charactersCount; i++) characters.Add(checked((int)reader.ReadUInt32()), reader.ReadUInt16());
-        kerning = new Kerning[reader.ReadUInt16()];
+        for (int i = 0; i < charactersCount; i++)
+        {
+            uint codepoint = reader.ReadUInt32();
+            ushort glyph = ReadGlyphId(reader);
+            if (codepoint > 0x10ffff || !characters.TryAdd((int)codepoint, glyph))
+                throw new InvalidDataException("Invalid or duplicate Unicode mapping.");
+        }
+        kerning = new Kerning[ReadCount(reader, reader.ReadUInt16(), 1)];
         for (int k = 0; k < kerning.Length; k++)
         {
             var table = kerning[k] = new Kerning();
-            if (reader.ReadByte() == 1)
+            byte kind = reader.ReadByte();
+            if (kind == 1)
             {
-                int count = checked((int)reader.ReadUInt32());
+                int count = ReadCount(reader, reader.ReadUInt32(), 6);
                 for (int i = 0; i < count; i++)
                 {
-                    uint a = reader.ReadUInt16(), b = reader.ReadUInt16();
-                    table.Pairs.Add((a << 16) | b, reader.ReadInt16());
+                    uint a = ReadGlyphId(reader), b = ReadGlyphId(reader);
+                    if (!table.Pairs.TryAdd((a << 16) | b, reader.ReadInt16()))
+                        throw new InvalidDataException("Duplicate kerning pair.");
                 }
             }
-            else
+            else if (kind == 2)
             {
-                int count = reader.ReadUInt16();
+                int count = ReadCount(reader, reader.ReadUInt16(), 2);
                 table.Coverage = new HashSet<ushort>();
-                for (int i = 0; i < count; i++) table.Coverage.Add(reader.ReadUInt16());
+                for (int i = 0; i < count; i++) table.Coverage.Add(ReadGlyphId(reader));
                 table.First = new ushort[glyphs.Length]; table.Second = new ushort[glyphs.Length];
                 for (int i = 0; i < glyphs.Length; i++) table.First[i] = reader.ReadUInt16();
                 for (int i = 0; i < glyphs.Length; i++) table.Second[i] = reader.ReadUInt16();
                 int rows = reader.ReadUInt16(); table.Columns = reader.ReadUInt16();
-                table.Values = new short[rows * table.Columns];
+                if (table.First.Any(x => x >= rows) || table.Second.Any(x => x >= table.Columns))
+                    throw new InvalidDataException("Invalid kerning class index.");
+                int size = ReadCount(reader, (uint)rows * (uint)table.Columns, 2);
+                table.Values = new short[size];
                 for (int i = 0; i < table.Values.Length; i++) table.Values[i] = reader.ReadInt16();
             }
+            else throw new InvalidDataException("Unknown vector font kerning table.");
         }
+    }
+
+    private ushort ReadGlyphId(BinaryReader reader)
+    {
+        ushort id = reader.ReadUInt16();
+        return id < glyphs.Length ? id : throw new InvalidDataException("Invalid glyph index.");
+    }
+
+    private static int ReadCount(BinaryReader reader, uint count, int minimumRecordBytes)
+    {
+        if (count > (reader.BaseStream.Length - reader.BaseStream.Position) / minimumRecordBytes)
+            throw new InvalidDataException("Invalid vector font record count.");
+        return (int)count;
+    }
+
+    /// <summary>Loads a single-face Project-Z PZV1 map from a gzip-compressed stream.</summary>
+    public static CompiledFont LoadMap(Stream stream)
+    {
+        if (stream is null) throw new ArgumentNullException(nameof(stream));
+        using var zip = new GZipStream(stream, CompressionMode.Decompress, leaveOpen: true);
+        using var reader = new BinaryReader(zip);
+        ReadHeader(reader);
+        var face = ReadFace(reader);
+        if (zip.ReadByte() != -1) throw new InvalidDataException("Expected a single-face Project-Z font map.");
+        return face;
+    }
+
+    private static CompiledFont ReadEmbeddedMap(string name)
+    {
+        using var source = typeof(CompiledFont).Assembly.GetManifestResourceStream($"ProjectZ.VectorText.{name}.pzfont")
+            ?? throw new InvalidOperationException($"Bundled font {name} is missing.");
+        return LoadMap(source);
+    }
+
+    private static void ReadHeader(BinaryReader reader)
+    {
+        if (Encoding.ASCII.GetString(reader.ReadBytes(4)) != "PZV1")
+            throw new InvalidDataException("Invalid Project-Z vector font header.");
+    }
+
+    private static CompiledFont ReadFace(BinaryReader reader)
+    {
+        uint length = reader.ReadUInt32();
+        if (length is < 10 or > MaximumFaceBytes) throw new InvalidDataException("Unsupported vector font size.");
+        var data = reader.ReadBytes((int)length);
+        if (data.Length != length) throw new InvalidDataException("Truncated vector font map.");
+        using var face = new BinaryReader(new MemoryStream(data, writable: false));
+        var result = new CompiledFont(face);
+        if (face.BaseStream.Position != length) throw new InvalidDataException("Invalid vector font map length.");
+        return result;
     }
 
     private static CompiledFont[] ReadFaces()
@@ -97,15 +175,9 @@ public sealed class CompiledFont
         using var input = new MemoryStream(Convert.FromBase64String(string.Concat(OutlineData.Chunks)));
         using var zip = new GZipStream(input, CompressionMode.Decompress);
         using var reader = new BinaryReader(zip);
-        if (Encoding.ASCII.GetString(reader.ReadBytes(4)) != "PZV1") throw new InvalidDataException("Invalid compiled outline data");
+        ReadHeader(reader);
         var faces = new CompiledFont[3];
-        for (int i = 0; i < faces.Length; i++)
-        {
-            int length = checked((int)reader.ReadUInt32());
-            using var face = new BinaryReader(new MemoryStream(reader.ReadBytes(length)));
-            faces[i] = new CompiledFont(face);
-            if (face.BaseStream.Position != length) throw new InvalidDataException("Invalid compiled outline length");
-        }
+        for (int i = 0; i < faces.Length; i++) faces[i] = ReadFace(reader);
         return faces;
     }
 
@@ -121,6 +193,24 @@ public sealed class CompiledFont
     }
 
     public Vector2 Measure(string text, float emSize, bool pixelPerfect = false) => Layout(text, emSize, pixelPerfect, null);
+
+    /// <summary>Returns laid-out, closed path contours in screen coordinates, preserving their winding.</summary>
+    public Vector2[][] GetContours(string text, float emSize, bool pixelPerfect = false)
+    {
+        var result = new List<Vector2[]>();
+        float scale = emSize / units;
+        Layout(text, emSize, pixelPerfect, (id, x, y) =>
+        {
+            foreach (var contour in contours.GetOrAdd(id, FlattenContours))
+            {
+                var placed = new Vector2[contour.Length];
+                for (int i = 0; i < placed.Length; i++)
+                    placed[i] = new Vector2(x + contour[i].X * scale, y + (ascent - contour[i].Y) * scale);
+                result.Add(placed);
+            }
+        });
+        return result.ToArray();
+    }
 
     public float[] GetTriangles(string text, float emSize, bool pixelPerfect = false)
     {
@@ -149,7 +239,8 @@ public sealed class CompiledFont
             if (cp == '\n') { width = Math.Max(width, x); x = 0; y += line; previous = 0; continue; }
             if (cp == '\t')
             {
-                float tab = glyphs[characters[32]].Advance * size / units * 4;
+                float space = characters.TryGetValue(32, out var spaceId) ? glyphs[spaceId].Advance : units / 2;
+                float tab = Math.Max(1, space) * size / units * 4;
                 x = ((float)Math.Floor(x / tab) + 1) * tab; previous = 0; continue;
             }
             ushort id = characters.TryGetValue(cp, out var mapped) ? mapped : (ushort)0;
@@ -190,14 +281,14 @@ public sealed class CompiledFont
         }
     }
 
-    private float[] Tessellate(ushort id)
+    private Vector2[][] FlattenContours(ushort id)
     {
-        var tess = new Tess();
+        var result = new List<Vector2[]>();
         var contour = new List<Vector2>();
         Vector2 current = default;
         void Close()
         {
-            if (contour.Count >= 3) tess.AddContour(contour.Select(p => new ContourVertex { Position = new Vec3(p.X, p.Y, 0) }).ToArray());
+            if (contour.Count >= 3) result.Add(contour.ToArray());
             contour.Clear();
         }
         foreach (var command in glyphs[id].Commands)
@@ -215,6 +306,14 @@ public sealed class CompiledFont
             }
         }
         Close();
+        return result.ToArray();
+    }
+
+    private float[] Tessellate(ushort id)
+    {
+        var tess = new Tess();
+        foreach (var contour in contours.GetOrAdd(id, FlattenContours))
+            tess.AddContour(contour.Select(p => new ContourVertex { Position = new Vec3(p.X, p.Y, 0) }).ToArray());
         tess.Tessellate(WindingRule.NonZero, ElementType.Polygons, 3);
         var result = new List<float>();
         for (int i = 0; i < tess.ElementCount * 3; i += 3)
