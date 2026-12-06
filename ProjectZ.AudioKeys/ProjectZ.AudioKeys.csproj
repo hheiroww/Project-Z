@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ImportDirectoryBuildTargets>false</ImportDirectoryBuildTargets>
+    <Version>1.0.0</Version>
+    <Authors>Project-Z</Authors>
+    <RepositoryUrl>https://github.com/hheiroww/Project-Z</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <Description>Shared frequency-band controls for Project-Z live and timeline audio.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Update="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+</Project>

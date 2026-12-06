@@ -50,6 +50,10 @@ dotnet publish MyApp.csproj -c Release -r osx-arm64 --self-contained true
 
 ## Build and verify from source
 
+Use the canonical Project-Z checkout for Windows, Linux, and macOS. The
+platform projects reference the same maintained framework sources. Select the
+project or NuGet runtime for your target OS within that checkout.
+
 ```sh
 dotnet build "Project Z Linux/ProjectZ.Linux.vbproj" -c Release
 dotnet build "Project Z macOS/ProjectZ.macOS.vbproj" -c Release
@@ -61,6 +65,15 @@ Mac target. It uses the new VB runtime; the retired KNI/C# Linux project is no
 longer a build entry point. `Project Z Desktop.slnx` groups the portable projects
 for .NET 9+ SDKs and recent Visual Studio versions; individual projects also build
 with the .NET 8 SDK.
+
+`ProjectZ.AudioKeys` is the platform-independent audio analyzer in the same
+repository. Apps can reference its source project or the managed package built
+alongside the two desktop runtimes. The analyzer can also build by itself with
+the .NET 8 SDK from a sparse checkout of `ProjectZ.AudioKeys/`.
+
+```sh
+dotnet pack ProjectZ.AudioKeys/ProjectZ.AudioKeys.csproj -c Release
+```
 
 ```powershell
 ./tools/Pack-DesktopGLPackages.ps1

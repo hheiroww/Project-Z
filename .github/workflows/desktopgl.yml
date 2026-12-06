@@ -7,6 +7,7 @@ on:
       - 'Project Z Linux/**'
       - 'Project Z macOS/**'
       - 'Project Z Vector Text/**'
+      - 'ProjectZ.AudioKeys/**'
       - 'Native/DesktopCapture/**'
       - 'Resources/**'
       - 'tests/DesktopGL/**'
@@ -44,7 +45,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-      - name: Build both platform NuGet packages
+      - name: Build platform runtimes and shared Audio Keys
         run: ./tools/Pack-DesktopGLPackages.ps1
       - name: Build DX12, DX11 and OpenGL Windows capture consumers
         if: runner.os == 'Windows'
