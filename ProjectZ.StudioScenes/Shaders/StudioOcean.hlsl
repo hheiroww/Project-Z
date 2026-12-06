@@ -6,9 +6,6 @@ static const float Pi = 3.14159265359;
 static const float Tau = 6.28318530718;
 static const float Gravity = 9.81;
 static const float Period = 200.0;
-static const float AirToWater = 1.0 / 1.333;
-static const float3 WaterExtinction = float3(0.39, 0.115, 0.068);
-static const float3 WaterScattering = float3(0.013, 0.023, 0.027);
 static const float CascadeLength[4] = { 192.0, 63.0, 19.0, 5.5 };
 
 cbuffer Frame : register(b0)
@@ -34,6 +31,7 @@ cbuffer Frame : register(b0)
     float4 VolumeLayer;
     float4 VolumeWeather;
     float4 VolumeEnvironmentSize;
+    float4 Optics;            // water clarity, volume scatter multiplier, seabed relief, air/water IOR ratio
 };
 
 Texture2DArray<float4> ReadA : register(t0);
@@ -330,7 +328,8 @@ void SurfaceAt(float2 position, float footprint, out float3 displacement, out fl
 
 float Fresnel(float mu, float roughness)
 {
-    const float waterIndex = 0.0200593;
+    float normalReflection = (1.0 - Optics.w) / (1.0 + Optics.w);
+    float waterIndex = normalReflection * normalReflection;
     float exponent = 5.0 * exp(-2.69 * roughness);
     return waterIndex + (1.0 - waterIndex) * pow(1.0 - saturate(mu), exponent)
         / (1.0 + 22.7 * roughness * sqrt(roughness));
@@ -384,8 +383,8 @@ void SprayCS(uint3 id : SV_DispatchThreadID)
 
 float DielectricFresnel(float incident, float transmitted)
 {
-    float s = (AirToWater * incident - transmitted) / (AirToWater * incident + transmitted);
-    float p = (incident - AirToWater * transmitted) / (incident + AirToWater * transmitted);
+    float s = (Optics.w * incident - transmitted) / (Optics.w * incident + transmitted);
+    float p = (incident - Optics.w * transmitted) / (incident + Optics.w * transmitted);
     return 0.5 * (s * s + p * p);
 }
 
@@ -399,47 +398,109 @@ float CausticFocus(float2 floorPoint, float3 sunRay, float sunPath, float footpr
     float2 slope = ReadB.SampleLevel(FieldSampler, float3(entry, layer), 0).xy;
     float2 dx = ReadB.SampleLevel(FieldSampler, float3(entry + float2(offset, 0), layer), 0).xy - slope;
     float2 dz = ReadB.SampleLevel(FieldSampler, float3(entry + float2(0, offset), layer), 0).xy - slope;
-    float propagation = (1.0 - AirToWater) * sunPath / span;
+    float propagation = (1.0 - Optics.w) * sunPath / span;
     float area = (1.0 + propagation * dx.x) * (1.0 + propagation * dz.y) - propagation * propagation * dx.y * dz.x;
     float focus = rcp(max(0.45, abs(area)));
     return lerp(1.0, focus, 0.70 * (1.0 - smoothstep(0.12, 0.65, footprint)));
 }
 
-float3 TransmittedLight(float3 intoWater, float2 position, float crestHeight, float foam, float footprint, float daylight)
+float3 BedStone(float2 bedPosition)
 {
-    float viewDown = max(0.14, -intoWater.y);
-    float depth = max(0.12, Wind.w + crestHeight);
-    float eyePath = depth / viewDown;
-    float3 throughSun = refract(-Sun.xyz, float3(0, 1, 0), AirToWater);
-    float sunDown = max(0.14, -throughSun.y);
-    float sunPower = daylight * (1.0 - DielectricFresnel(abs(Sun.y), sunDown)) * saturate(Sun.y * 4.0) * 0.34;
-    float3 sunColor = SunTint.rgb * sunPower;
+    // Rounded outcrops stay inside their jittered cells, so the bed has no repeated tile edge.
+    float2 grid = bedPosition / 2.85;
+    int2 cell = (int2)floor(grid);
+    uint key = asuint(cell.x) * 0x85ebca6bu ^ asuint(cell.y) * 0xc2b2ae35u ^ OceanSeed * 0x27d4eb2du;
+    float size = (Hash(key) >> 8) / 16777216.0;
+    float2 center = 0.50 + ((float2(Hash(key ^ 0xafeu), Hash(key ^ 0xb37u)) / 4294967296.0) - 0.50) * 0.26;
+    float radius = lerp(0.16, 0.33, size);
+    float2 radial = (frac(grid) - center) * float2(1.0, 1.16) / radius;
+    float height = size > 0.20 ? lerp(0.21, 0.83, size) : 0.0;
+    return float3(radial, height);
+}
 
-    // Integrate single scattering in a homogeneous water column. Downwelling sun has its own extinction path.
-    float3 ambient = float3(0.14, 0.19, 0.18) * WaterScattering * ((1.0 - exp(-WaterExtinction * eyePath)) / WaterExtinction);
-    float3 sunExtinction = WaterExtinction * (1.0 + viewDown / sunDown);
-    const float g = 0.76;
-    float scatteringAngle = dot(intoWater, -throughSun);
+float SeabedDepth(float2 bedPosition)
+{
+    if (Optics.z == 0.0) return Wind.w;
+    float channel = 0.70 * Noise(bedPosition * 0.068 + float2(9.4, 4.1)) + 0.30 * Noise(bedPosition * 0.19 - 5.6);
+    float3 stone = BedStone(bedPosition);
+    float cap = saturate(1.0 - dot(stone.xy, stone.xy));
+    return max(0.25, Wind.w * (1.0 + (channel - 0.5) * (1.34 * Optics.z)) - Optics.z * stone.z * cap * cap);
+}
+
+float3 SandAlbedo(float2 bedPosition, float footprint, float3 directionToSun)
+{
+    float bedDetail = 0.45 * Noise(bedPosition * 0.27) + 0.55 * Noise(bedPosition * 0.66 + float2(13.5, -3.8));
+    float reef = smoothstep(0.56, 0.76, bedDetail) * Optics.z;
+    float ripple = sin(dot(bedPosition, float2(3.3, 5.1)) + 4.1 * bedDetail);
+    float sand = (0.78 + 0.25 * bedDetail) * (1.0 + ripple * 0.10 * (1.0 - smoothstep(0.09, 0.68, footprint)));
+    float3 material = SandTint.rgb * sand * lerp(float3(1.0, 1.0, 1.0), float3(0.42, 0.52, 0.47), reef);
+    if (Optics.z == 0.0) return material;
+    float3 stone = BedStone(bedPosition);
+    float radiusSquared = dot(stone.xy, stone.xy);
+    float patch = Optics.z * step(0.001, stone.z) * (1.0 - smoothstep(0.69, 1.03, radiusSquared));
+    float3 stoneNormal = normalize(float3(stone.x * 2.2 * stone.z, 1.0, stone.y * 2.2 * stone.z));
+    float rockShade = 0.38 + 0.73 * saturate(dot(stoneNormal, directionToSun));
+    return lerp(material, SandTint.rgb * float3(0.25, 0.31, 0.29) * rockShade, patch);
+}
+
+float3 TransmittedLight(float3 intoWater, float2 position, float surfaceHeight, float crestHeight,
+    float slope, float foam, float footprint, float daylight)
+{
+    float viewDown = max(0.05, -intoWater.y);
+    // Intersect the refracted ray with the world-space floor. Two samples track smooth seabed relief.
+    float depth = max(0.12, Wind.w + surfaceHeight);
+    bool seeBed = intoWater.y < -0.08 && Wind.w < 56.0;
+    if (seeBed && Optics.z > 0.0)
+    {
+        depth = max(0.12, surfaceHeight + SeabedDepth(position + intoWater.xz * min(64.0, depth / viewDown)));
+        depth = max(0.12, surfaceHeight + SeabedDepth(position + intoWater.xz * min(64.0, depth / viewDown)));
+    }
+    float eyePath = min(110.0, depth / viewDown);
+    float3 throughSun = refract(-Sun.xyz, float3(0, 1, 0), Optics.w);
+    float sunDown = max(0.09, -throughSun.y);
+    float sunPower = daylight * (1.0 - DielectricFresnel(abs(Sun.y), sunDown)) * saturate(Sun.y * 4.0);
+    float3 sunlight = SunTint.rgb * sunPower;
+
+    float turbidity = 1.0 - Optics.x;
+    float3 absorption = float3(0.27, 0.047, 0.019) + turbidity * float3(0.12, 0.17, 0.19);
+    float3 scattering = (float3(0.011, 0.026, 0.040) + turbidity * float3(0.10, 0.13, 0.14)) * Optics.y;
+    float3 extinction = absorption + scattering;
+    float3 viewTransmission = exp(-extinction * eyePath);
+    float3 sunExtinction = extinction * (1.0 + viewDown / sunDown);
+    float3 sunTransmission = exp(-sunExtinction * eyePath);
+
+    // The integral adds light scattered along the eye ray. Sunlight and skylight enter with different paths.
+    float3 skylight = 0.075 + 0.29 * SkyHorizon.rgb;
+    float3 ambient = skylight * scattering * ((1.0 - viewTransmission) / extinction);
+    float scatteringAngle = clamp(dot(intoWater, -throughSun), -1.0, 1.0);
+    const float g = 0.73;
     float phaseBase = 1.0 + g * g - 2.0 * g * scatteringAngle;
-    float phase = min(3.0, (1.0 - g * g) * rcp(phaseBase) * rsqrt(phaseBase));
-    float3 direct = sunColor * WaterScattering * ((1.0 - exp(-sunExtinction * eyePath)) / sunExtinction)
-        * (0.35 + phase);
+    float phase = 0.38 + 0.62 * min(3.5, (1.0 - g * g) * rcp(phaseBase) * rsqrt(phaseBase));
+    float3 direct = sunlight * scattering * ((1.0 - sunTransmission) / sunExtinction) * phase;
 
-    // Breaking crests entrain air. A thin layer of bubbles broadens the forward-scattered light.
-    float aeration = foam * smoothstep(0.03, 0.85, crestHeight) * (1.0 - smoothstep(0.4, 1.5, footprint));
-    float3 bubbles = float3(0.032, 0.075, 0.092) * aeration * (0.30 + daylight * (0.22 + phase * 0.38));
+    // Light entering the far side of a raised wave can reach the eye through a short path in the crest.
+    // Subsurface scattering remains visible when foam and spray are off.
+    float backlight = smoothstep(0.18, 0.77, dot(intoWater.xz, Sun.xz))
+        * (1.0 - smoothstep(0.32, 0.75, Sun.y));
+    float thinCrest = smoothstep(0.04, 0.56, crestHeight) * smoothstep(0.11, 0.55, slope)
+        * (1.0 - smoothstep(0.35, 1.25, footprint));
+    float3 crest = sunlight * scattering * exp(-extinction * (0.65 + 1.05 * (1.0 - thinCrest)))
+        * (2.8 * thinCrest * backlight);
+    float3 bubbles = sunlight * scattering * (0.55 * foam * thinCrest);
+
     float3 bottom = 0.0;
-    if (Wind.w < 32.0)
+    if (seeBed)
     {
         float2 floorPoint = position + intoWater.xz * eyePath;
-        float3 sand = SandTint.rgb * lerp(0.74, 1.23, Noise(floorPoint * 0.22));
         float focus = 1.0;
-        if (Wind.w < 12.0 && footprint < 0.65 && sunPower > 0.01)
+        if (depth < 13.0 && footprint < 0.65 && sunPower > 0.01)
             focus = CausticFocus(floorPoint, throughSun, depth / sunDown, footprint);
-        bottom = sand * exp(-sunExtinction * eyePath) * (0.16 + sunColor * focus * 1.8)
-            * (1.0 - smoothstep(8.0, 32.0, Wind.w));
+        float3 sunOnBed = sunlight * (0.67 * sunDown * focus) * sunTransmission;
+        float3 skyOnBed = skylight * viewTransmission * exp(-extinction * (depth * 1.35));
+        bottom = SandAlbedo(floorPoint, footprint, -throughSun) * (skyOnBed + sunOnBed)
+            * (1.0 - smoothstep(35.0, 56.0, Wind.w)) * smoothstep(0.08, 0.18, -intoWater.y);
     }
-    return WaterTint.rgb * (ambient + direct + bubbles) + bottom;
+    return WaterTint.rgb * (ambient + direct + crest + bubbles) + bottom;
 }
 
 float SmithBeckmann(float cosine, float roughness)
@@ -515,7 +576,8 @@ float3 Water(float3 ray, out float distance)
     float flat = min(2600.0, Eye.y / downward);
     float footprint = flat * Eye.w / max(0.17, sqrt(downward));
     distance = SeaIntersection(ray, flat, footprint);
-    float2 hit = Eye.xz + ray.xz * distance;
+    float2 surfacePoint = Eye.xz + ray.xz * distance;
+    float2 hit = surfacePoint;
     float3 displacement;
     float2 slope;
     float foam;
@@ -534,7 +596,7 @@ float3 Water(float3 ray, out float distance)
     if (facing < 0.002)
         normal = normalize(lerp(normal, float3(0, 1, 0), saturate((0.002 - facing) / (downward - facing + 0.0001))));
     float3 reflectDirection = reflect(ray, normal);
-    float3 throughView = refract(ray, normal, AirToWater);
+    float3 throughView = refract(ray, normal, Optics.w);
     float3 halfway = normalize(Sun.xyz + view + float3(0.0, 0.00001, 0.0));
     float roughness = clamp(Material.z + 0.07 * smoothstep(32.0, 445.0, distance)
         + 0.14 * foam, 0.036, 0.90);
@@ -544,16 +606,21 @@ float3 Water(float3 ray, out float distance)
     float fresnel = DielectricFresnel(nv, saturate(-dot(normal, throughView)));
     float masking = 1.0 / (1.0 + SmithBeckmann(nv, roughness) + SmithBeckmann(nl, roughness));
     float spec = masking * Fresnel(saturate(dot(halfway, view)), roughness)
-        * Beckmann(nh, roughness) * nl / max(0.045, 4.0 * Sun.y);
+        * Beckmann(nh, roughness) / max(0.07, 4.0 * nv) * smoothstep(0.0, 0.10, nl);
     float daylight = smoothstep(-0.025, 0.11, Sun.y) * Atmosphere.z;
 
-    float3 reflectedSkyRay = float3(reflectDirection.x, abs(reflectDirection.y), reflectDirection.z);
+    float3 reflectedSkyRay = normalize(float3(reflectDirection.x, max(0.002, reflectDirection.y) + roughness * 0.18, reflectDirection.z));
     float3 reflection = Sky(reflectedSkyRay, false, false);
     if ((VolumeFlags & 1u) != 0u)
         reflection = ReflectCloudVolume(reflectedSkyRay, reflection);
     else if (HighQuality != 0u && footprint < 0.29 && reflectDirection.y > 0.12)
         reflection = lerp(reflection, Sky(reflectDirection, true, false), 0.23);
-    float3 water = lerp(TransmittedLight(throughView, hit, displacement.y, foam, footprint, daylight), reflection, fresnel);
+    float3 transmitted = TransmittedLight(throughView, surfacePoint, Eye.y + ray.y * distance, displacement.y,
+        length(slope), foam, footprint, daylight);
+    // Below-horizon reflections hit other waves. Never fold them upward into the sky.
+    float skyVisibility = smoothstep(-0.10 - roughness * 0.55, 0.019, reflectDirection.y);
+    reflection = lerp(transmitted * 0.64, reflection, skyVisibility);
+    float3 water = lerp(transmitted, reflection, fresnel);
 
     float crests = smoothstep(-0.56, 0.27, displacement.y + 0.57 * foam);
     float coverage = smoothstep(0.25, 0.86, foam) * crests;
@@ -565,7 +632,7 @@ float3 Water(float3 ray, out float distance)
         float pockets = smoothstep(0.27, 0.65, grain) * 0.91 + 0.05;
         coverage *= lerp(pockets, 0.73, smoothstep(0.16, 1.2, footprint));
     }
-    water += SunTint.rgb * min(5.0, spec * 3.10) * daylight * (1.0 - 0.54 * coverage);
+    water += SunTint.rgb * min(2.3, spec * 0.63) * daylight * (1.0 - 0.54 * coverage);
     water = lerp(water, FoamTint.rgb * (0.76 + nl * 0.34), coverage * 0.95);
     float haze = 1.0 - exp(-distance * 0.0041 * Atmosphere.y);
     return lerp(water, Sky(ray, false, false), haze);

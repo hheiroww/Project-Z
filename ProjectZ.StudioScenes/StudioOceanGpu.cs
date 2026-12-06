@@ -316,7 +316,8 @@ internal sealed class StudioOceanGpu : IDisposable
             SkyHorizon = new(Linear(scene.Sky.HorizonColor), 0),
             Atmosphere = new(ocean.CloudCoverage, ocean.Haze, sun.Intensity, 0),
             WaterTint = new(Linear(ocean.WaterColor), 0), FoamTint = new(Linear(ocean.FoamColor), 0),
-            SandTint = new(Linear(ocean.SandColor), 0), SunTint = new(sun.Color, 0)
+            SandTint = new(Linear(ocean.SandColor), 0), SunTint = new(sun.Color, 0),
+            Optics = new(ocean.WaterClarity, ocean.SubsurfaceScattering, ocean.SeabedRelief, 1f / ocean.RefractionIndex)
         };
         if (scene.Sky.Volumetrics is { } volume && StudioVolumetricField.IsActive(volume))
         {
@@ -386,6 +387,7 @@ internal sealed class StudioOceanGpu : IDisposable
         internal Vector4 WaterTint, FoamTint, SandTint, SunTint;
         internal uint VolumeColumns, VolumeRows, VolumeSeed, VolumeFlags;
         internal Vector4 VolumeLayer, VolumeWeather, VolumeEnvironmentSize;
+        internal Vector4 Optics;
     }
 
     private sealed class VolumeFields : IDisposable

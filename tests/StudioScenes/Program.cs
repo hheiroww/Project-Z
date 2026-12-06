@@ -37,6 +37,11 @@ internal static class Program
                 SavePng(oceanImage, StudioOceanGpuSmoke.Run(width, height), width, height);
                 return 0;
             }
+            if (args is ["--water-optics", var oceanOptics] && Path.IsPathFullyQualified(oceanOptics))
+            {
+                StudioWaterOpticsSmoke.Run(oceanOptics, SavePng);
+                return 0;
+            }
             if (args is ["--terrain-materials", var terrainFixture] && Path.IsPathFullyQualified(terrainFixture))
             {
                 TerrainMaterialSmoke.Run(terrainFixture);

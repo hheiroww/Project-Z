@@ -5,7 +5,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>1.2.3</Version>
+    <Version>1.2.4</Version>
     <StudioScenesProjectZVersion Condition="'$(StudioScenesProjectZVersion)' == ''">2026.11.20.1</StudioScenesProjectZVersion>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <IncludeTerrainMaterials Condition="'$(IncludeTerrainMaterials)' == ''">true</IncludeTerrainMaterials>

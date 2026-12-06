@@ -58,6 +58,7 @@ internal static class StudioOceanGpuSmoke
             "Optical depth changed the sky.");
 
         var storm = StudioScene.CreateOcean();
+        storm.Ocean.ApplyOpticsPreset(StudioOceanOpticsPreset.DeepOcean);
         storm.Ocean.WindSpeed = 21;
         storm.Ocean.WaveScale = 1.45f;
         storm.Ocean.Choppiness = 2.2f;

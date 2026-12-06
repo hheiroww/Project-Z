@@ -42,11 +42,13 @@ public sealed record StudioScene
     public static StudioScene CreateOcean() => new()
     {
         Kind = StudioSceneKind.Ocean,
-        Camera = new StudioCamera { Pitch = 8.5f, Yaw = 5, FieldOfView = 48 },
+        Camera = new StudioCamera { Pitch = 24, Yaw = 5, FieldOfView = 60 },
         Ocean = new StudioOcean
         {
-            WindSpeed = 14, Choppiness = 1.4f, WaveScale = 1.03f, Foam = .9f, EyeHeight = 4.2f,
-            SunElevation = 13, SunAzimuth = 29, Roughness = .115f
+            Depth = 3.8f, WaterClarity = .96f, SeabedRelief = .85f,
+            WindSpeed = 8.5f, Choppiness = 1.10f, WaveScale = .84f, Foam = .43f, EyeHeight = 4.2f,
+            SunElevation = 39, SunAzimuth = 53, Roughness = .15f, Haze = .54f, CloudCoverage = .37f,
+            SandColor = unchecked((int)0xffc6ad83)
         },
         Sky = new StudioSky
         {

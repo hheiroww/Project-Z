@@ -187,13 +187,27 @@ public sealed partial class StudioSceneDialog
 
     private EditorRow[] BuildOcean(StudioOcean ocean) =>
     [
+        new ChoiceRow("Optics preset", ["Custom", "Clear coast", "Deep ocean"], () =>
+            (ocean.Depth, ocean.WaterClarity, ocean.SubsurfaceScattering, ocean.SeabedRelief, ocean.RefractionIndex) switch
+            {
+                (3.8f, .96f, 1f, .85f, 1.333f) => 1,
+                (70f, .72f, 1f, 0f, 1.333f) => 2,
+                _ => 0
+            }, index =>
+            {
+                if (index > 0) ocean.ApplyOpticsPreset(index == 1 ? StudioOceanOpticsPreset.ClearCoast : StudioOceanOpticsPreset.DeepOcean);
+            }),
+        new NumberRow("Depth (m)", () => ocean.Depth, value => ocean.Depth = value, 1, 1000, .25f),
+        new NumberRow("Water clarity", () => ocean.WaterClarity, value => ocean.WaterClarity = value, 0, 1, .025f),
+        new NumberRow("Subsurface scattering", () => ocean.SubsurfaceScattering, value => ocean.SubsurfaceScattering = value, 0, 2, .05f),
+        new NumberRow("Seabed relief", () => ocean.SeabedRelief, value => ocean.SeabedRelief = value, 0, 1, .05f),
+        new NumberRow("Refraction index", () => ocean.RefractionIndex, value => ocean.RefractionIndex = value, 1.30f, 1.40f, .005f),
         new NumberRow("Seed", () => ocean.Seed, value => ocean.Seed = (int)value, -1000000, 1000000, 1),
         new ChoiceRow("Wave resolution", ["64", "128", "256"], () => ocean.FftResolution switch { 64 => 0, 256 => 2, _ => 1 },
             index => ocean.FftResolution = 64 << index),
         new NumberRow("Wind speed (m/s)", () => ocean.WindSpeed, value => ocean.WindSpeed = value, 1, 35, .5f),
         new NumberRow("Wind direction", () => ocean.WindDirection, value => ocean.WindDirection = value, -3600, 3600, 2),
         new NumberRow("Wind fetch (m)", () => ocean.Fetch, value => ocean.Fetch = value, 100, 1000000, 500),
-        new NumberRow("Depth (m)", () => ocean.Depth, value => ocean.Depth = value, 1, 1000, 2),
         new NumberRow("Swell", () => ocean.Swell, value => ocean.Swell = value, 0, 1, .025f),
         new NumberRow("Wave scale", () => ocean.WaveScale, value => ocean.WaveScale = value, 0, 3, .05f),
         new NumberRow("Choppiness", () => ocean.Choppiness, value => ocean.Choppiness = value, 0, 3, .05f),
