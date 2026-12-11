@@ -8,7 +8,7 @@
     <DebugSymbols Condition="$(Configuration.StartsWith('Debug'))">true</DebugSymbols>
     <PlatformTarget>x64</PlatformTarget>
     <Platforms>x64</Platforms>
-    <ProjectZFrameworkVersion>2026.11.26.1</ProjectZFrameworkVersion>
+    <ProjectZFrameworkVersion>2026.12.10.1</ProjectZFrameworkVersion>
   </PropertyGroup>
   <!-- Keep the public package's base UI runtime and vector outlines.
        Alternate renderers use the matching framework binary shipped in this template. -->
@@ -28,7 +28,7 @@
       <Private>true</Private>
     </Reference>
     <Reference Include="ProjectZ.VectorText">
-      <HintPath>$(PkgProjectZ)\lib\net8.0-windows7.0\ProjectZ.VectorText.dll</HintPath>
+      <HintPath>$(PkgProjectZ)\lib\net11.0-windows7.0\ProjectZ.VectorText.dll</HintPath>
       <Private>true</Private>
     </Reference>
   </ItemGroup>

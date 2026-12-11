@@ -7,6 +7,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>ProjectZ.XamlCodegen</AssemblyName>
     <UseAppHost>false</UseAppHost>
+    <RollForward>Major</RollForward>
     <PackageId>ProjectZ.XamlTools</PackageId>
     <Description>Optional build-time XAML conversion and native scene compiler tools for Project-Z.</Description>
     <IncludeBuildOutput>false</IncludeBuildOutput>

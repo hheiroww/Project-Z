@@ -19,13 +19,13 @@ Build desktop tools, creative applications and game interfaces with a GPU-render
 
 ## Get started
 
-Add the framework to a Windows .NET 8 or .NET 10 project:
+Add the framework to a Windows .NET 11 project:
 
 ```powershell
-dotnet add package ProjectZ --version 2026.11.4.1
+dotnet add package ProjectZ --version 2026.12.10.1
 ```
 
-For a ready-to-run C# or Visual Basic starter, [download the Visual Studio 2026 templates](https://github.com/hheiroww/Project-Z/releases/latest/download/ProjectZ.VisualStudio2026.vsix). Install the **.NET desktop development** workload and **.NET 8 and .NET 10 SDKs**, install the VSIX, then search **Project-Z** in **File → New → Project**.
+For a ready-to-run C# or Visual Basic starter, [download the Visual Studio 2026 templates](https://github.com/hheiroww/Project-Z/releases/latest/download/ProjectZ.VisualStudio2026.vsix). Install the **.NET desktop development** workload and **.NET 11 SDK**, install the VSIX, then search **Project-Z** in **File → New → Project**.
 
 Install the single template extension from the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=SocketJack.ProjectZVisualStudio2026).
 
@@ -71,7 +71,7 @@ dotnet build "Project Z Windows.vbproj" -c Release -p:UseLocalSocketJack=false
 
 The DX11 fallback is available with `-p:ProjectZGraphicsBackend=DirectX11`; use `OpenGL` for the OpenGL backend. [Examples and solution projects](https://github.com/hheiroww/Project-Z/blob/master/docs/GETTING-STARTED.md#explore-the-solution).
 
-For Windows, Linux and macOS, use the **Project-Z Cross-Platform Desktop** templates (C# or VB) or the **Cross-Platform Scene XAML** template (C#). The [latest framework release](https://github.com/hheiroww/Project-Z/releases/latest) provides one [installable Visual Studio VSIX](https://github.com/hheiroww/Project-Z/blob/master/ProjectTemplate/VS2026/README.md) containing all seven templates, pinned to **2026.11.4.1**.
+For Windows, Linux and macOS, use the **Project-Z Cross-Platform Desktop** templates (C# or VB) or the **Cross-Platform Scene XAML** template (C#). The [latest framework release](https://github.com/hheiroww/Project-Z/releases/latest) provides one [installable Visual Studio VSIX](https://github.com/hheiroww/Project-Z/blob/master/ProjectTemplate/VS2026/README.md) containing all seven templates, pinned to **2026.12.10.1**.
 
 ## Documentation
 
@@ -84,7 +84,7 @@ For Windows, Linux and macOS, use the **Project-Z Cross-Platform Desktop** templ
 
 ## Current release
 
-**2026.11.4.1** keeps the desktop backdrop responsive while windows move and resize, reuses capture buffers, and exposes `DesktopBackdrop.RenderRevision` for applications that throttle idle drawing. [Desktop blur and host integration](https://github.com/hheiroww/Project-Z/blob/master/docs/DESKTOP-BLUR.md).
+**2026.12.10.1** keeps the desktop backdrop responsive while windows move and resize, reuses capture buffers, and exposes `DesktopBackdrop.RenderRevision` for applications that throttle idle drawing. [Desktop blur and host integration](https://github.com/hheiroww/Project-Z/blob/master/docs/DESKTOP-BLUR.md).
 
 **2026.10.26.1** preserves antialiasing when reactive native effects activate, and fixes shutdown after the game host releases its window. The shared scene manager detaches from its original window safely, including repeated disposal. Applications receive the shutdown fix when rebuilt with this framework; no application-specific exception suppression is required. DX11 and DX12 GPU checks cover hover transitions and cleanup after the run loop.
 

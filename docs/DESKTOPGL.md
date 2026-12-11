@@ -3,7 +3,7 @@
 `ProjectZ.Linux` and `ProjectZ.macOS` use MonoGame DesktopGL 3.8.5.1 (SDL2 and
 OpenGL) and the same maintained VB.NET scene, control, layout, XAML, animation,
 effects and procedural 3D sources as the Windows runtime. Both packages target
-`net8.0`; .NET 8 and later desktop applications can use them. No Windows desktop
+`net8.0` and `net11.0`; .NET 8 and later desktop applications can use them. No Windows desktop
 targeting pack, WPF, WinForms, .NET macOS workload or Wine is needed for the managed
 runtime. Building the macOS capture helper from source requires Xcode command-line
 tools; NuGet consumers receive that universal helper.
@@ -63,13 +63,13 @@ dotnet build "Project Z Linux Test/Project Z Linux Test.vbproj" -c Release
 The Linux sample accepts `-p:ProjectZDesktopPlatform=macOS` to build against the
 Mac target. It uses the new VB runtime; the retired KNI/C# Linux project is no
 longer a build entry point. `Project Z Desktop.slnx` groups the portable projects
-for .NET 9+ SDKs and recent Visual Studio versions; individual projects also build
-with the .NET 8 SDK.
+for the .NET 11 SDK and recent Visual Studio versions; individual projects also build
+with the .NET 11 SDK.
 
 `ProjectZ.AudioKeys` is the platform-independent audio analyzer in the same
 repository. Apps can reference its source project or the managed package built
 alongside the two desktop runtimes. The analyzer can also build by itself with
-the .NET 8 SDK from a sparse checkout of `ProjectZ.AudioKeys/`.
+the .NET 11 SDK from a sparse checkout of `ProjectZ.AudioKeys/`.
 
 ```sh
 dotnet pack ProjectZ.AudioKeys/ProjectZ.AudioKeys.csproj -c Release

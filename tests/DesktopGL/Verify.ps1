@@ -37,13 +37,13 @@ foreach ($platform in @('Linux', 'macOS')) {
     $archive = [IO.Compression.ZipFile]::OpenRead($package)
     try {
         $entries = @($archive.Entries.FullName)
-        foreach ($required in @('lib/net8.0/ProjectZ.dll','lib/net8.0/ProjectZ.VectorText.dll','DESKTOPGL.md','THIRD-PARTY-NOTICES.md','ThirdParty/ProjectZSans/OFL.txt')) {
+        foreach ($required in @('lib/net8.0/ProjectZ.dll','lib/net8.0/ProjectZ.VectorText.dll','lib/net11.0/ProjectZ.dll','lib/net11.0/ProjectZ.VectorText.dll','DESKTOPGL.md','THIRD-PARTY-NOTICES.md','ThirdParty/ProjectZSans/OFL.txt')) {
             if ($entries -notcontains $required) { throw "Missing $required in $package" }
         }
         $nuspec = $archive.Entries | Where-Object FullName -Like '*.nuspec'
         $reader = [IO.StreamReader]::new($nuspec.Open())
         try { [xml]$manifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
-        $dependencies = @($manifest.SelectNodes('//*[local-name()="dependency"]') | ForEach-Object id | Sort-Object)
+        $dependencies = @($manifest.SelectNodes('//*[local-name()="dependency"]') | ForEach-Object id | Sort-Object -Unique)
         if (($dependencies -join ',') -ne 'LibTessDotNet,MonoGame.Framework.DesktopGL') { throw "Unexpected dependencies in $package" }
         if ($entries | Where-Object { $_ -match '(^tools/|\.exe$|\.pdb$|\.log$|\.vb$|\.cs$|\.fx$)' }) { throw "Unexpected runtime/source payload in $package" }
     } finally { $archive.Dispose() }
@@ -57,7 +57,7 @@ foreach ($platform in @('Linux', 'macOS')) {
     if ($LASTEXITCODE -ne 0) { throw "$platform independent consumer restore failed." }
     dotnet build $project -c Release --no-restore @argsForBuild --nologo -m:1 -nr:false
     if ($LASTEXITCODE -ne 0) { throw "$platform independent consumer build failed." }
-    dotnet (Join-Path $consumer 'bin/Release/net8.0/Consumer.dll')
+    dotnet (Join-Path $consumer 'bin/Release/net11.0/Consumer.dll')
     if ($LASTEXITCODE -ne 0) { throw "$platform independent consumer runtime checks failed." }
     $publish = Join-Path $consumer "publish/$RuntimeIdentifier"
     dotnet publish $project -c Release -r $RuntimeIdentifier --self-contained false -o $publish @argsForBuild "-p:RestoreConfigFile=$temp/NuGet.Config" --nologo -m:1 -nr:false

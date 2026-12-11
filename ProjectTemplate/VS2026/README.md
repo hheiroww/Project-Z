@@ -2,7 +2,7 @@
 
 **[Install from Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=SocketJack.ProjectZVisualStudio2026)** · **[Download ProjectZ.VisualStudio2026.vsix](https://github.com/hheiroww/Project-Z/releases/latest/download/ProjectZ.VisualStudio2026.vsix)** · [Latest release](https://github.com/hheiroww/Project-Z/releases/latest)
 
-Version **2026.11.26.1** installs seven templates in Visual Studio 2026 on Windows:
+Version **2026.12.10.1** installs seven templates in Visual Studio 2026 on Windows:
 
 | Template | Languages | Application platforms |
 | --- | --- | --- |
@@ -11,7 +11,7 @@ Version **2026.11.26.1** installs seven templates in Visual Studio 2026 on Windo
 | Project-Z Cross-Platform Desktop | C#, Visual Basic | Windows and Linux x64/ARM64, Intel/Apple Silicon macOS |
 | Project-Z Cross-Platform Scene XAML | C# | The same desktop platforms, with compiled native scene markup |
 
-Install the **.NET desktop development** workload and **.NET 8 and .NET 10 SDKs**,
+Install the **.NET desktop development** workload and **.NET 11 SDK**,
 open the VSIX, select your Visual Studio 2026 instance and restart Visual Studio.
 Choose **File > New > Project** and search **Project-Z**. Keep **All project types**
 selected if another filter hides the templates. A per-user installation does not
@@ -19,7 +19,7 @@ require administrator access. Remove it through **Extensions > Manage Extensions
 
 ## Cross-platform starters
 
-The three cross-platform templates target .NET 8 and select exactly one runtime
+The three cross-platform templates target .NET 11 and select exactly one runtime
 for the host OS or an explicit publish RID. Windows uses `ProjectZ` and DX12;
 Linux/macOS use `ProjectZ.Linux`/`ProjectZ.macOS` and OpenGL. The native scene-XAML
 variant compiles `MainScene.xaml` during ordinary builds through the build-only
@@ -92,7 +92,7 @@ blur uses the shared shader with native capture; see [setup](../../docs/DESKTOP-
 
 ## Build and validate
 
-Use Windows, the .NET 8/10 SDKs and Visual Studio/Build Tools with .NET Framework
+Use Windows, the .NET 8 and .NET 11 SDKs and Visual Studio/Build Tools with .NET Framework
 4.7.2 targeting support. Keep the output path short for VSSDK ZIP extraction:
 
 ```powershell
@@ -121,4 +121,4 @@ release. Normal full framework releases call this workflow automatically.
 Physics is opt-in through properties such as `RigidBody`, `CollisionEnabled`, `FreeMove`, `Weight`, `Bounce` and `FrictionType`. It drives the existing scene/animation values. The matching runtime also includes 3D bodies and GPU-batched sprite particles. See the [physics guide](https://github.com/hheiroww/Project-Z/blob/master/docs/PHYSICS.md) for examples and solver limits.
 
 
-The Marketplace package uses the stable Visual Studio 17.14 API compatibility target. Visual Studio 2026 supports this API family; the .NET 10 Windows templates still require Visual Studio 2026 and the documented SDKs. [Microsoft compatibility guidance](https://learn.microsoft.com/en-us/visualstudio/extensibility/migration/extension-compatibility).
+The Marketplace package uses the stable Visual Studio 17.14 API compatibility target. Visual Studio 2026 supports this API family; the .NET 11 Windows templates require Visual Studio 2026 version 18.12 or later and the documented SDKs. [Microsoft compatibility guidance](https://learn.microsoft.com/en-us/visualstudio/extensibility/migration/extension-compatibility).

@@ -77,16 +77,16 @@ try {
     foreach ($backend in @('DirectX11', 'OpenGL')) {
         $buildRoot = Join-Path $OutputDirectory "Build/$backend"
         if (!$SkipFrameworkBuild) {
-            & dotnet build 'Project Z Windows.vbproj' -c Release "-p:ProjectZGraphicsBackend=$backend" -p:GeneratePackageOnBuild=false -p:ProjectZDiagnosticsPrepared=true -p:UseLocalSocketJack=false --artifacts-path $buildRoot --nologo @restoreArguments
+            & dotnet build 'Project Z Windows.vbproj' -c Release -f net11.0-windows7.0 "-p:ProjectZGraphicsBackend=$backend" -p:GeneratePackageOnBuild=false -p:ProjectZDiagnosticsPrepared=true -p:UseLocalSocketJack=false --artifacts-path $buildRoot --nologo @restoreArguments
             if ($LASTEXITCODE -ne 0) { throw "$backend framework build failed." }
         }
-        $dll = Join-Path $buildRoot 'bin/Project Z Windows/release/ProjectZ.dll'
+        $dll = Join-Path $buildRoot 'bin/Project Z Windows/release_net11.0-windows7.0/ProjectZ.dll'
         if (!(Test-Path -LiteralPath $dll)) { throw "Missing backend assembly: $dll" }
     }
 
     & dotnet publish 'Project Z XAML Codegen/ProjectZ.XamlCodegen.csproj' -c Release -o "$OutputDirectory/Build/XamlTools" --artifacts-path "$OutputDirectory/Build/ToolBuild" -p:DebugType=None -p:DebugSymbols=false -p:GeneratePackageOnBuild=false --nologo @restoreArguments
     if ($LASTEXITCODE -ne 0) { throw 'XAML tooling publish failed.' }
-    & dotnet build 'Project Z WPF Compatibility/ProjectZ.WpfCompatibility.csproj' -c Release "-p:ProjectZFrameworkPackageVersion=$frameworkVersion" -o "$OutputDirectory/Build/Compatibility" --artifacts-path "$OutputDirectory/Build/CompatibilityBuild" -p:GeneratePackageOnBuild=false --nologo @restoreArguments
+    & dotnet build 'Project Z WPF Compatibility/ProjectZ.WpfCompatibility.csproj' -c Release -f net11.0-windows7.0 "-p:ProjectZFrameworkPackageVersion=$frameworkVersion" -o "$OutputDirectory/Build/Compatibility" --artifacts-path "$OutputDirectory/Build/CompatibilityBuild" -p:GeneratePackageOnBuild=false --nologo @restoreArguments
     if ($LASTEXITCODE -ne 0) { throw 'Portable compatibility build failed.' }
     if ($PackagePath) { Assert-ProjectZRestoredPackage -RestoreConfiguration $restoreConfiguration }
 
@@ -100,7 +100,7 @@ try {
         Move-Item -LiteralPath "$folder/ProjectZ/README.ProjectZ.md" -Destination "$folder/README.ProjectZ.md" -Force
         foreach ($backend in @('DirectX11', 'OpenGL')) {
             New-Item -ItemType Directory -Force -Path "$folder/ProjectZ/Runtime/$backend" | Out-Null
-            Copy-Item -LiteralPath "$OutputDirectory/Build/$backend/bin/Project Z Windows/release/ProjectZ.dll" -Destination "$folder/ProjectZ/Runtime/$backend/ProjectZ.dll" -Force
+            Copy-Item -LiteralPath "$OutputDirectory/Build/$backend/bin/Project Z Windows/release_net11.0-windows7.0/ProjectZ.dll" -Destination "$folder/ProjectZ/Runtime/$backend/ProjectZ.dll" -Force
         }
         Copy-Item -LiteralPath "$repo/THIRD-PARTY-NOTICES.md" -Destination "$folder/ProjectZ/Runtime/THIRD-PARTY-NOTICES.md" -Force
         $license = Join-Path $folder 'ProjectZ/Runtime/licenses/WPFPixelShaderLibrary'

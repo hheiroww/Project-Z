@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <ProjectZFrameworkVersion>2026.11.26.1</ProjectZFrameworkVersion>
+    <ProjectZFrameworkVersion>2026.12.10.1</ProjectZFrameworkVersion>
     <!-- An explicit publish RID takes precedence over the build host. -->
     <ProjectZPlatform Condition="'$(ProjectZPlatform)' == '' and $(RuntimeIdentifier.StartsWith('linux-'))">Linux</ProjectZPlatform>
     <ProjectZPlatform Condition="'$(ProjectZPlatform)' == '' and $(RuntimeIdentifier.StartsWith('osx-'))">macOS</ProjectZPlatform>
@@ -8,8 +8,8 @@
     <ProjectZPlatform Condition="'$(ProjectZPlatform)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">Windows</ProjectZPlatform>
     <ProjectZPlatform Condition="'$(ProjectZPlatform)' == '' and $([MSBuild]::IsOSPlatform('Linux'))">Linux</ProjectZPlatform>
     <ProjectZPlatform Condition="'$(ProjectZPlatform)' == '' and $([MSBuild]::IsOSPlatform('OSX'))">macOS</ProjectZPlatform>
-    <TargetFramework>net8.0</TargetFramework>
-    <TargetFramework Condition="'$(ProjectZPlatform)' == 'Windows'">net8.0-windows</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
+    <TargetFramework Condition="'$(ProjectZPlatform)' == 'Windows'">net11.0-windows</TargetFramework>
     <EnableWindowsTargeting Condition="'$(ProjectZPlatform)' == 'Windows'">true</EnableWindowsTargeting>
     <OutputType>Exe</OutputType>
     <OutputType Condition="'$(ProjectZPlatform)' == 'Windows'">WinExe</OutputType>

@@ -1,4 +1,9 @@
-# Project-Z 2026.11.26.1
+# Project-Z 2026.12.10.1
+
+- Windows, Linux and macOS packages provide native .NET 11 builds alongside their existing compatibility targets.
+- New desktop templates and the standalone diagnostics observer target .NET 11.
+
+## Previous release
 
 - Windows apps that use ProjectZ.Diagnostics share one observer within the same user session and elevation level. The observer closes after the last registered app exits and restarts on demand.
 - The shared observer preserves separate crash logs and dumps for each application. Update the ProjectZ runtime and optional ProjectZ.Diagnostics sidecar together.

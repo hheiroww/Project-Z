@@ -22,6 +22,9 @@ try {
             throw "Base package contains optional payload: $($entry.FullName)"
         }
     }
+    foreach ($framework in 'net8.0-windows7.0', 'net11.0-windows7.0') {
+        if (!$archive.GetEntry("lib/$framework/ProjectZ.dll")) { throw "Base package is missing ProjectZ.dll for $framework." }
+    }
     if (!@($archive.Entries | Where-Object FullName -Match '^lib/[^/]+/ProjectZ\.VectorText\.dll$').Count) { throw 'Base vector text is missing.' }
     if (!@($archive.Entries | Where-Object FullName -Match '^lib/[^/]+/ProjectZ\.ShaderEditor\.dll$').Count) { throw 'The shader editor worker is missing.' }
     foreach ($path in @('buildTransitive/ProjectZ.ShaderEditor.Worker.runtimeconfig.json','buildTransitive/ProjectZ.ShaderCompiler/mgfxc.dll','buildTransitive/ProjectZ.ShaderCompiler/windows-x64/dxcompiler.dll')) {
@@ -84,7 +87,7 @@ function New-Consumer([string]$Name, [string]$References) {
     $directory = Join-Path $consumerRoot $Name
     New-Item -ItemType Directory -Path $directory | Out-Null
     @"
-<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0-windows7.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings><UseWindowsForms>true</UseWindowsForms><PlatformTarget>$architecture</PlatformTarget><NuGetAudit>true</NuGetAudit><NuGetAuditMode>all</NuGetAuditMode></PropertyGroup><ItemGroup><PackageReference Include="ProjectZ" Version="[$version]" />$References</ItemGroup></Project>
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0-windows7.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings><UseWindowsForms>true</UseWindowsForms><PlatformTarget>$architecture</PlatformTarget><NuGetAudit>true</NuGetAudit><NuGetAuditMode>all</NuGetAuditMode></PropertyGroup><ItemGroup><PackageReference Include="ProjectZ" Version="[$version]" />$References</ItemGroup></Project>
 "@ | Set-Content -LiteralPath (Join-Path $directory 'Consumer.csproj') -Encoding utf8
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'RuntimeSmoke.cs') -Destination (Join-Path $directory 'Program.cs')
     return $directory

@@ -1,7 +1,7 @@
 <Project>
   <Import Project="../Extensions/ProjectZ.Package.props" />
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFrameworks>net8.0;net11.0</TargetFrameworks>
     <RootNamespace>ProjectZ</RootNamespace>
     <AssemblyName>ProjectZ</AssemblyName>
     <OptionStrict>On</OptionStrict>

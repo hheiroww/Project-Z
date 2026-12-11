@@ -136,7 +136,7 @@ foreach ($language in @('CSharp', 'VisualBasic')) {
         & dotnet build $projectPath -c $configuration --nologo -v:minimal *> $buildLog
         if ($LASTEXITCODE -ne 0) { Get-Content -LiteralPath $buildLog -Tail 25; throw "$language $backend build failed." }
         Assert-ProjectZRestoredPackage -RestoreConfiguration $restoreConfiguration
-        $output = Join-Path $folder "bin/$configuration/net10.0-windows"
+        $output = Join-Path $folder "bin/$configuration/net11.0-windows"
         $assets = Get-Content -LiteralPath "$folder/obj/project.assets.json" -Raw
         if ($assets.Contains('ProjectReference')) { throw 'A standalone template acquired a source dependency.' }
         if (!(Test-Path -LiteralPath "$output/ProjectZ.VectorText.dll") -or !(Test-Path -LiteralPath "$output/ThirdParty/ProjectZSans/OFL.txt")) { throw 'Compiled free vector font or OFL notice missing.' }

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <Import Project="../Extensions/ProjectZ.Package.props" />
   <PropertyGroup>
-    <TargetFramework>net8.0-windows7.0</TargetFramework>
+    <TargetFrameworks>net8.0-windows7.0;net11.0-windows7.0</TargetFrameworks>
     <RootNamespace>ProjectZ</RootNamespace>
     <AssemblyName>ProjectZ.WebView2</AssemblyName>
     <PackageId>ProjectZ.WebView2</PackageId>

@@ -10,13 +10,14 @@
     <NuspecFile>ProjectZ.Diagnostics.nuspec</NuspecFile>
     <NuspecProperties>version=$(Version)</NuspecProperties>
     <NoWarn>$(NoWarn);NU5128</NoWarn>
-    <TargetFramework>net8.0-windows7.0</TargetFramework>
+    <TargetFramework>net11.0-windows7.0</TargetFramework>
     <RootNamespace>ProjectZ</RootNamespace>
     <AssemblyName>ProjectZ.Diagnostics</AssemblyName>
     <StartupObject>ProjectZ.RuntimeDiagnostics.ObserverProgram</StartupObject>
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
+    <TargetLatestRuntimePatch>true</TargetLatestRuntimePatch>
     <PublishSingleFile>true</PublishSingleFile>
     <PublishTrimmed>true</PublishTrimmed>
     <TrimMode>full</TrimMode>

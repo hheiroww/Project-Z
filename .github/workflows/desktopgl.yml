@@ -44,7 +44,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: |
+            8.0.x
+            11.0.x
       - name: Build platform runtimes and shared Audio Keys
         run: ./tools/Pack-DesktopGLPackages.ps1
       - name: Build DX12, DX11 and OpenGL Windows capture consumers

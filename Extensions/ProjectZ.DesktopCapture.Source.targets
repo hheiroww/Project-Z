@@ -2,6 +2,7 @@
   <Import Project="ProjectZ.WindowsRuntime.targets" Condition="'$(ProjectZWindowsRuntimeSelectionImported)' != 'true'" />
   <PropertyGroup>
     <ProjectZCaptureRoot>$(MSBuildThisFileDirectory)../</ProjectZCaptureRoot>
+    <ProjectZPowerShellExecutable Condition="'$(ProjectZPowerShellExecutable)' == ''">pwsh</ProjectZPowerShellExecutable>
     <BuildProjectZDesktopCapture Condition="'$(BuildProjectZDesktopCapture)' == ''">true</BuildProjectZDesktopCapture>
   </PropertyGroup>
   <Target Name="ResolveProjectZWindowsCaptureArchitectures" DependsOnTargets="ResolveProjectZWindowsRuntime">
@@ -15,7 +16,7 @@
           Inputs="$(ProjectZCaptureRoot)Native/DesktopCapture/WindowsCapture.cpp;$(ProjectZCaptureRoot)tools/Build-DesktopCapture.ps1"
           Outputs="$(IntermediateOutputPath)desktop-capture/win-%(_ProjectZWindowsCapture.Identity)/ProjectZDesktopCapture.dll">
     <Exec Condition="'@(_ProjectZWindowsCapture)' != ''"
-          Command="pwsh -NoProfile -File &quot;$(ProjectZCaptureRoot)tools/Build-DesktopCapture.ps1&quot; -Architecture %(_ProjectZWindowsCapture.Identity) -OutputDirectory &quot;$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)desktop-capture/win-%(_ProjectZWindowsCapture.Identity)', '$(MSBuildProjectDirectory)'))&quot;" />
+          Command="&quot;$(ProjectZPowerShellExecutable)&quot; -NoProfile -File &quot;$(ProjectZCaptureRoot)tools/Build-DesktopCapture.ps1&quot; -Architecture %(_ProjectZWindowsCapture.Identity) -OutputDirectory &quot;$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)desktop-capture/win-%(_ProjectZWindowsCapture.Identity)', '$(MSBuildProjectDirectory)'))&quot;" />
   </Target>
   <Target Name="IncludeProjectZWindowsDesktopCapture" BeforeTargets="AssignTargetPaths;_GetPackageFiles" DependsOnTargets="ResolveProjectZWindowsCaptureArchitectures;BuildProjectZWindowsDesktopCapture"
           Condition="'$(MSBuildProjectName)' == 'Project Z Windows' and '$(BuildProjectZDesktopCapture)' == 'true'">
@@ -31,7 +32,7 @@
   <Target Name="BuildProjectZDesktopCapture" Condition="'$(BuildProjectZDesktopCapture)' == 'true' and '$(ProjectZDesktopPlatform)' == 'macOS' and $([MSBuild]::IsOSPlatform('OSX'))"
           Inputs="$(ProjectZCaptureRoot)Native/DesktopCapture/MacCapture.swift;$(ProjectZCaptureRoot)tools/Build-DesktopCapture.ps1"
           Outputs="$(IntermediateOutputPath)desktop-capture/libProjectZDesktopCapture.dylib">
-    <Exec Command="pwsh -NoProfile -File &quot;$(ProjectZCaptureRoot)tools/Build-DesktopCapture.ps1&quot; -OutputDirectory &quot;$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)desktop-capture', '$(MSBuildProjectDirectory)'))&quot;" Condition="'$(NoBuild)' != 'true'" />
+    <Exec Command="&quot;$(ProjectZPowerShellExecutable)&quot; -NoProfile -File &quot;$(ProjectZCaptureRoot)tools/Build-DesktopCapture.ps1&quot; -OutputDirectory &quot;$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)desktop-capture', '$(MSBuildProjectDirectory)'))&quot;" Condition="'$(NoBuild)' != 'true'" />
   </Target>
   <Target Name="IncludeProjectZDesktopCapture" BeforeTargets="AssignTargetPaths;_GetPackageFiles" DependsOnTargets="BuildProjectZDesktopCapture" Condition="'$(ProjectZDesktopPlatform)' == 'macOS'">
     <ItemGroup Condition="Exists('$(IntermediateOutputPath)desktop-capture/libProjectZDesktopCapture.dylib')">

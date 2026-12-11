@@ -164,7 +164,7 @@ foreach ($language in $Languages) {
         $configuration, $backend = $case
         Run-Dotnet @('build', $app, '-c', $configuration, '--nologo') "$folder/$backend.build.txt"
         Assert-ProjectZRestoredPackage -RestoreConfiguration $restoreConfiguration
-        $output = Join-Path "$folder/$name.App" "bin/$configuration/net10.0-windows"
+        $output = Join-Path "$folder/$name.App" "bin/$configuration/net11.0-windows"
         if ((Get-Content -LiteralPath "$output/$name.App.deps.json" -Raw).Contains("$name.Designer")) { throw 'The native app acquired a WPF designer assembly dependency.' }
         if (!$SkipRuntime) {
             $report = Join-Path $folder "$backend.runtime.txt"
@@ -185,7 +185,7 @@ foreach ($language in $Languages) {
         $results.Add("PASS $language $backend XAML designer and standalone build from $($restoreConfiguration.Mode)" + $(if (!$SkipRuntime) { ', edited markup, shared click handler and native Project-Z pixels' }))
         Write-Host $results[$results.Count - 1]
     }
-    $generated = Get-ChildItem -LiteralPath "$folder/$name.App/obj/Debug/net10.0-windows/ProjectZXaml" -Recurse -Filter "*.design.$suffix" | Select-Object -First 1
+    $generated = Get-ChildItem -LiteralPath "$folder/$name.App/obj/Debug/net11.0-windows/ProjectZXaml" -Recurse -Filter "*.design.$suffix" | Select-Object -First 1
     if (!$generated) { throw 'Build-time generation did not produce a designer.' }
     # Restore the DX12 dependency graph after testing the alternate renderers.
     Run-Dotnet @('build', $app, '-c', 'Debug', '--nologo') "$folder/default.build.txt"
@@ -194,7 +194,7 @@ foreach ($language in $Languages) {
     if ((Get-Item -LiteralPath $generated.FullName).LastWriteTimeUtc -ne $stamp) { throw 'An unchanged build rewrote its generated designer.' }
     [IO.File]::WriteAllText($markup, $edited.Replace('Edited XAML reaches the native app', 'A second saved XAML edit'))
     Run-Dotnet @('build', $app, '-c', 'Debug', '--nologo') "$folder/edited.build.txt"
-    $runtimeXaml = Get-ChildItem -LiteralPath "$folder/$name.App/bin/Debug/net10.0-windows" -Recurse -Filter MainWindow.xaml | Select-Object -First 1
+    $runtimeXaml = Get-ChildItem -LiteralPath "$folder/$name.App/bin/Debug/net11.0-windows" -Recurse -Filter MainWindow.xaml | Select-Object -First 1
     if (!$runtimeXaml -or !([IO.File]::ReadAllText($runtimeXaml.FullName).Contains('A second saved XAML edit'))) { throw 'A subsequent XAML edit was not included by an ordinary build.' }
     [IO.File]::WriteAllText($markup, $edited.Replace('Text="Ready"', 'UnknownProjectZProperty="Unsupported" Text="Ready"'))
     Run-Dotnet @('build', $app, '-c', 'Debug', '--nologo') "$folder/invalid.build.txt" $true
@@ -204,7 +204,7 @@ foreach ($language in $Languages) {
     $originalSource = [IO.File]::ReadAllText($originalCode)
     [IO.File]::WriteAllText($originalCode, $originalSource.Replace('Button clicked ', 'Edited handler '))
     Run-Dotnet @('build', $app, '-c', 'Debug', '--nologo') "$folder/edited-code-behind.build.txt"
-    $nativeCode = Get-ChildItem -LiteralPath "$folder/$name.App/obj/Debug/net10.0-windows/ProjectZXaml/Generated" -Recurse -Filter "MainWindow.xaml.$suffix" | Select-Object -First 1
+    $nativeCode = Get-ChildItem -LiteralPath "$folder/$name.App/obj/Debug/net11.0-windows/ProjectZXaml/Generated" -Recurse -Filter "MainWindow.xaml.$suffix" | Select-Object -First 1
     if (!$nativeCode -or !([IO.File]::ReadAllText($nativeCode.FullName).Contains('Edited handler '))) { throw 'A saved conversion-only code-behind edit did not reach the native app.' }
     [IO.File]::WriteAllText($originalCode, $originalSource)
     $results.Add("PASS $language rebuilds saved conversion-only code-behind")
