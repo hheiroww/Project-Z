@@ -11,7 +11,7 @@ It installs all seven templates in Visual Studio 2026, including:
 See the [VSIX installation and template guide](../VS2026/README.md).
 Create a project in Visual Studio, then keep its source in your own repository.
 The generated cross-platform project can build on Windows, Linux and macOS with
-.NET 8 or later. A publish RID selects the corresponding Project-Z runtime:
+.NET 11. A publish RID selects the corresponding Project-Z runtime:
 
 ```sh
 dotnet publish MyApp.csproj -c Release -r linux-x64 --self-contained true

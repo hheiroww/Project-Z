@@ -19,8 +19,8 @@ New-Item -ItemType Directory -Path $WorkDirectory -Force | Out-Null
 $version = [string]$props.Project.PropertyGroup.ProjectZFrameworkVersion
 $pack = "$BuildDirectory/ProjectZ.Templates.$version.nupkg"
 $results = [Collections.Generic.List[string]]::new()
-$sdk = & dotnet --list-sdks | Where-Object { $_ -match '^8\.\d+\.\d+ \[' } | ForEach-Object { $_.Split(' ')[0] } | Sort-Object { [version]$_ } -Descending | Select-Object -First 1
-if (!$sdk) { throw 'Install the .NET 8 SDK to verify the minimum supported SDK.' }
+$sdk = & dotnet --list-sdks | Where-Object { $_ -match '^11\.0\.\d+ \[' } | ForEach-Object { $_.Split(' ')[0] } | Sort-Object { [version]$_ } -Descending | Select-Object -First 1
+if (!$sdk) { throw 'Install the .NET 11 SDK to verify the generated templates.' }
 @{ sdk = @{ version = $sdk; rollForward = 'disable'; allowPrerelease = $false } } | ConvertTo-Json | Set-Content -LiteralPath "$WorkDirectory/global.json"
 Set-Content -LiteralPath "$WorkDirectory/Directory.Build.props" -Value '<Project />'
 Set-Content -LiteralPath "$WorkDirectory/Directory.Build.targets" -Value '<Project />'

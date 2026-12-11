@@ -1,6 +1,6 @@
 # Your Project-Z desktop application
 
-Install the .NET 8 SDK or later, then run `dotnet run` from this directory.
+Install the .NET 11 SDK, then run `dotnet run` from this directory.
 The first build restores the Project-Z version pinned in ProjectZ.Platform.props.
 Edit `MainScene` to change the UI. This project works without a framework checkout.
 
