@@ -15,9 +15,9 @@ Write-Host "XAML template verification uses $($restoreConfiguration.Mode), with 
 Set-Content -LiteralPath "$verification/Directory.Build.targets" -Value '<Project />'
 # Keep verification on the documented stable SDK even when a newer preview is
 # installed. Run the tool from this directory so MSBuildLocator uses it too.
-$sdkVersion = & dotnet --list-sdks | Where-Object { $_ -match '^10\.\d+\.\d+ \[' } |
+$sdkVersion = & dotnet --list-sdks | Where-Object { $_ -match '^11\.0\.\d+ \[' } |
     ForEach-Object { $_.Split(' ')[0] } | Sort-Object { [version]$_ } -Descending | Select-Object -First 1
-if (!$sdkVersion) { throw 'Install the .NET 10 SDK before verifying the templates.' }
+if (!$sdkVersion) { throw 'Install the .NET 11 SDK before verifying the templates.' }
 @{ sdk = @{ version = $sdkVersion; rollForward = 'disable'; allowPrerelease = $false } } |
     ConvertTo-Json | Set-Content -LiteralPath "$verification/global.json"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
