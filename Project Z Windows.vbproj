@@ -159,16 +159,12 @@
     <Folder Include="Shared\Drawing\Designer\DesignTime\" />
   </ItemGroup>
   <ItemGroup>
-    <None Update="README.NuGet.md">
-      <Pack>True</Pack>
-      <PackagePath>\</PackagePath>
-    </None>
+    <None Remove="README.NuGet.md" />
+    <None Include="README.NuGet.md" Pack="true" PackagePath="README.NuGet.md" />
     <None Include="Images\branding\project-z-icon.png" Pack="true" PackagePath="\" />
     <None Include="ThirdParty\ProjectZSans\OFL.txt;ThirdParty\ProjectZSans\README.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Pack="true" PackagePath="ThirdParty\ProjectZSans\" />
-    <None Update="THIRD-PARTY-NOTICES.md">
-      <Pack>True</Pack>
-      <PackagePath>\</PackagePath>
-    </None>
+    <None Remove="THIRD-PARTY-NOTICES.md" />
+    <None Include="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="THIRD-PARTY-NOTICES.md" />
   </ItemGroup>
 
   <ItemGroup>
