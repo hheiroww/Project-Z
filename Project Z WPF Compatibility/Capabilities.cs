@@ -53,7 +53,9 @@ public static class Capabilities
     };
     static Capabilities()
     {
-        Controls.UnionWith(["TabControl", "TabItem", "Menu", "ToggleButton", "Rectangle"]);
+        Controls.UnionWith(["TabControl", "TabItem", "Menu", "ToggleButton", "Rectangle", "Path"]);
+        Types.Add("System.Windows.Shapes.Path");
+        Properties.UnionWith(["Data", "Stroke", "StrokeThickness", "StrokeStartLineCap", "StrokeEndLineCap", "StrokeLineJoin"]);
         Types.UnionWith(["System.Windows.Media.TextOptions", "System.Windows.Media.TextFormattingMode", "System.Windows.Media.TextRenderingMode", "System.Windows.Media.RenderOptions", "System.Windows.Media.BitmapScalingMode", "System.Windows.Interop.RenderMode", "System.Windows.Media.StreamGeometry", "System.Windows.Media.StreamGeometryContext", "System.Windows.Documents.AdornerLayer"]);
         Properties.UnionWith(["IsEditable", "IsTextSearchEnabled", "MaxDropDownHeight", "TextSearch.TextPath", "IsTabStop", "LargeChange", "SmallChange", "Placement", "RadiusX", "RadiusY"]);
         Events.Add("MouseDoubleClick");

@@ -7,6 +7,58 @@ public static class MarkupTranslation
 {
     static readonly HashSet<string> Objects = new(StringComparer.Ordinal) { "Application", "Application.Resources", "RowDefinition", "ColumnDefinition", "SolidColorBrush", "Style", "Setter", "Trigger", "MultiTrigger", "DataTrigger", "ControlTemplate", "DataTemplate", "ResourceDictionary", "LinearGradientBrush", "RadialGradientBrush", "GradientStop", "BlurEffect", "DropShadowEffect", "RotateTransform", "RectangleGeometry", "TextDecoration", "FlowDocument", "Paragraph", "Run", "Span", "Bold", "Italic", "Underline", "LineBreak", "Section", "List", "ListItem", "Table", "TableColumn", "TableRowGroup", "TableRow", "TableCell", "BlockUIContainer", "InlineUIContainer", "Hyperlink" };
     static readonly HashSet<string> LayoutProperties = new(StringComparer.Ordinal) { "Name", "Width", "Height", "MinWidth", "MinHeight", "MaxWidth", "MaxHeight", "Margin", "Padding", "HorizontalAlignment", "VerticalAlignment", "Visibility", "Opacity", "IsEnabled", "IsHitTestVisible", "ClipToBounds", "AutomationProperties.Name", "AutomationProperties.HelpText", "DataContext", "Tag", "Canvas.Left", "Canvas.Top", "Grid.Row", "Grid.Column", "Grid.RowSpan", "Grid.ColumnSpan", "DockPanel.Dock" };
+    internal static readonly XName EmptyPath = XName.Get("EmptyPath", "urn:projectz:import");
+    internal static readonly HashSet<string> PathProperties = new(StringComparer.Ordinal)
+    { "Data", "Fill", "Stroke", "StrokeThickness", "StrokeStartLineCap", "StrokeEndLineCap", "StrokeLineJoin" };
+
+    static bool CanRenderPath(XElement path)
+    {
+        return IsFixedDimension(path, "Width") && IsFixedDimension(path, "Height") &&
+            (string?)path.Attribute("Stretch") is "Fill" or "Uniform" or "UniformToFill" &&
+            path.Attribute("Data") is { } data && LinePathData.Parse(data.Value) != null &&
+            path.Attributes().All(a => a.IsNamespaceDeclaration || a.Name.NamespaceName.Length != 0 ||
+                PathProperties.Contains(a.Name.LocalName) || LayoutProperties.Contains(a.Name.LocalName) ||
+                a.Name.LocalName is "Stretch" or "Effect" or "RenderTransformOrigin") &&
+            path.Elements().All(p => p.Name.LocalName is "Path.RenderTransform" or "Path.Effect");
+    }
+
+    static void ProjectPathViewboxes(XDocument document, XNamespace presentation)
+    {
+        // Collapse a fixed, single-path viewport into one native visual. Its
+        // source contour remains the original WPF geometry and its brush binding
+        // keeps the same Button ancestor.
+        foreach (var box in document.Descendants(presentation + "Viewbox").ToArray())
+        {
+            if (!IsFixedDimension(box, "Width") || !IsFixedDimension(box, "Height") ||
+                !box.Attributes().All(a => a.IsNamespaceDeclaration || a.Name.NamespaceName.Length == 0 &&
+                    a.Name.LocalName is "Width" or "Height" or "Stretch") ||
+                box.Elements().Count() != 1)
+                continue;
+
+            var path = box.Elements().Single();
+            if (path.Name != presentation + "Path" || path.Attribute("Width") != null || path.Attribute("Height") != null ||
+                path.Attribute("Stretch") != null)
+                continue;
+
+            var projected = new XElement(path);
+            projected.SetAttributeValue("Width", (string?)box.Attribute("Width"));
+            projected.SetAttributeValue("Height", (string?)box.Attribute("Height"));
+            projected.SetAttributeValue("Stretch", (string?)box.Attribute("Stretch") ?? "Uniform");
+            if (box.Parent?.Name == presentation + "Button")
+            {
+                projected.SetAttributeValue("HorizontalAlignment", "Center");
+                projected.SetAttributeValue("VerticalAlignment", "Center");
+                projected.SetAttributeValue("IsHitTestVisible", false);
+            }
+
+            if (CanRenderPath(projected)) box.ReplaceWith(projected);
+        }
+    }
+
+    static bool IsFixedDimension(XElement element, string attribute) =>
+        double.TryParse((string?)element.Attribute(attribute), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var value) && double.IsFinite(value) && value > 0;
+
     static readonly string[] NonvisualSuffixes = ["Animation", "AnimationUsingKeyFrames", "KeyFrame", "Transform", "Transform3D", "Rotation3D", "Geometry", "Brush", "Segment", "Converter", "Extension", "BitmapDecoder", "Drawing", "Ease"];
     static MarkupTranslation() => Objects.UnionWith(["Storyboard", "BeginStoryboard", "StopStoryboard", "PauseStoryboard", "ResumeStoryboard", "RemoveStoryboard", "DoubleAnimation", "ColorAnimation", "ThicknessAnimation", "ObjectAnimationUsingKeyFrames", "DoubleAnimationUsingKeyFrames", "DiscreteObjectKeyFrame", "SplineDoubleKeyFrame", "LinearDoubleKeyFrame", "EasingDoubleKeyFrame", "EventTrigger", "Condition", "MultiDataTrigger", "Binding", "MultiBinding", "PriorityBinding", "ItemsPanelTemplate", "GridView", "GridViewColumn", "ScaleTransform", "TranslateTransform", "SkewTransform", "TransformGroup", "MatrixTransform", "PathGeometry", "EllipseGeometry", "GeometryGroup", "CombinedGeometry", "StreamGeometry", "PathFigure", "PathSegmentCollection", "LineSegment", "BezierSegment", "ArcSegment", "PolyLineSegment", "Point", "Thickness", "CornerRadius", "Color", "FontFamily"]);
     public static bool IsVisualDeclaration(XElement node)
@@ -26,6 +78,7 @@ public static class MarkupTranslation
         XNamespace presentation = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
         foreach (var node in document.Descendants().Where(n => n.Name.NamespaceName.StartsWith("clr-namespace:Microsoft.Web.WebView2.Wpf", StringComparison.Ordinal)).ToArray())
             if (node.Name.LocalName is "WebView2" or "WebView2CompositionControl" or "CoreWebView2CreationProperties" or "WebView2.CreationProperties" or "WebView2CompositionControl.CreationProperties") node.Name = presentation + node.Name.LocalName;
+        ProjectPathViewboxes(document, presentation);
         foreach (var node in document.Descendants().Where(IsVisualDeclaration).ToArray())
         {
             if (node.Document == null) continue;
@@ -38,19 +91,23 @@ public static class MarkupTranslation
                 node.Name = presentation + "UserControl";
                 continue;
             }
-            if (Capabilities.Controls.Contains(node.Name.LocalName) && node.Name.Namespace == presentation) continue;
+            if (Capabilities.Controls.Contains(node.Name.LocalName) && node.Name.Namespace == presentation &&
+                (node.Name.LocalName != "Path" || node.Attribute(EmptyPath) != null || CanRenderPath(node))) continue;
             fallbacks.Add(node.Name.ToString());
             var originalName = node.Name.LocalName;
             emptyTypes.Add(originalName);
-            node.Name = presentation + "EmptyControl";
+            // Keep the Path adapter type for codebehind fields even when the
+            // original geometry has no supported drawing representation.
+            if (originalName == "Path") node.SetAttributeValue(EmptyPath, true);
+            else node.Name = presentation + "EmptyControl";
             foreach (var attribute in node.Attributes().Where(a => !a.IsNamespaceDeclaration && a.Name.NamespaceName.Length == 0 && !LayoutProperties.Contains(a.Name.LocalName)).ToArray()) attribute.Remove();
             foreach (var attribute in node.Attributes().Where(a => Capabilities.Events.Contains(a.Name.LocalName)).ToArray()) attribute.Remove();
             // A blank control has no visual template or item view. Preserve named content children
             // so generated codebehind references still resolve, while the native parent hides them.
             foreach (var property in node.Elements().Where(p => p.Name.LocalName.Contains('.')).ToArray())
             {
-                if (property.Name.LocalName.EndsWith(".Resources", StringComparison.Ordinal)) { property.Name = presentation + "EmptyControl.Resources"; continue; }
-                if (property.Name.LocalName.EndsWith(".RenderTransform", StringComparison.Ordinal) || property.Name.LocalName.EndsWith(".Clip", StringComparison.Ordinal)) { property.Name = presentation + "EmptyControl." + property.Name.LocalName[(property.Name.LocalName.LastIndexOf('.') + 1)..]; continue; }
+                if (property.Name.LocalName.EndsWith(".Resources", StringComparison.Ordinal)) { property.Name = presentation + (node.Name.LocalName + ".Resources"); continue; }
+                if (property.Name.LocalName.EndsWith(".RenderTransform", StringComparison.Ordinal) || property.Name.LocalName.EndsWith(".Clip", StringComparison.Ordinal)) { property.Name = presentation + (node.Name.LocalName + "." + property.Name.LocalName[(property.Name.LocalName.LastIndexOf('.') + 1)..]); continue; }
                 var children = property.Descendants().Where(IsVisualDeclaration).Where(child => !child.Ancestors().TakeWhile(parent => parent != property).Any(parent => IsVisualDeclaration(parent) || parent.Name.LocalName is "Style" or "ControlTemplate" or "DataTemplate" or "ResourceDictionary")).ToArray();
                 foreach (var child in children) { child.Remove(); property.AddBeforeSelf(child); }
                 property.Remove();

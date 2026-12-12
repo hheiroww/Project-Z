@@ -6,8 +6,13 @@ using ProjectZ.Shared.Drawing.UI.Primitives;
 
 internal static class Program
 {
-    [STAThread] static void Main()
+    [STAThread] static void Main(string[] args)
     {
+        if (args is ["--imported-paths-only"])
+        {
+            ImportedPathChecks.Run();
+            return;
+        }
         using var first = new NativeWindowSurface("Project-Z native owner probe", 300, 180);
         using var second = new NativeWindowSurface("Project-Z native child probe", 240, 160);
         var ownerHandle = first.Handle; var childHandle = second.Handle;
@@ -81,6 +86,7 @@ internal static class Program
         Require(sharedWhite.IsDisposed, "graphics device disposal releases its shared primitive texture");
         try { Hosting.Run(()=>new ImportedWindowApplication()); ImportedLayoutChecks.Run(); WrappedItemChecks.Run(); TemplateFocusChecks.Run(); }
         catch(Exception error) { Console.Error.WriteLine(error); Environment.ExitCode=1; return; }
+        ImportedPathChecks.Run();
         Console.WriteLine("NATIVE_WINDOWS_READY");
     }
     static void CheckBorrowedBatch(NativeWindowSurface surface)

@@ -110,12 +110,23 @@ public static class XamlLoader
                 else if (attribute.Value.StartsWith("{StaticResource ") && attribute.Name.LocalName is not ("Style" or "Template")) { resourceProperties.Add((name, attribute.Name.LocalName, attribute.Value)); if (attribute.Name.LocalName is not ("Background" or "Foreground" or "BorderBrush" or "Effect")) attribute.Remove(); }
                 else if (attribute.Name.LocalName is "Tag" or "DisplayMemberPath" or "SelectedValuePath" or "SelectedIndex" or "SelectedItem" or "SelectedValue" or "IsSelected" or "IsDropDownOpen" or "FontFamily" or "FontSize" or "FontWeight" or "VerticalContentAlignment" or "HorizontalContentAlignment" or "TextAlignment" or "TextDecorations" or "RenderTransformOrigin" or "IsThreeState" or "IsDefault" or "IsCancel" or "AcceptsReturn" or "ToolTip" or "Cursor" or "ClipToBounds" or "AutomationProperties.Name" or "AutomationProperties.HelpText") { adapterProperties.Add((name, attribute.Name.LocalName, attribute.Value)); }
                 else if (node.Name.LocalName == "Image" && attribute.Name.LocalName == "Source") adapterProperties.Add((name, "Source", attribute.Value));
+                else if (node.Name.LocalName == "Path" && MarkupTranslation.PathProperties.Contains(attribute.Name.LocalName))
+                    adapterProperties.Add((name, attribute.Name.LocalName, attribute.Value));
             }
         }
         var nativeDocument = new XDocument(doc);
         // Imported images decode to checked CPU pixels before a native texture upload.
         // Letting the parser load Source here would use Texture2D.FromStream first.
         foreach (var image in nativeDocument.Root!.DescendantsAndSelf().Where(n => n.Name.LocalName == "Image")) image.Attribute("Source")?.Remove();
+        foreach (var path in nativeDocument.Root!.DescendantsAndSelf().Where(n => n.Name.LocalName == "Path"))
+        {
+            path.Name = path.Name.Namespace + "Image";
+            if (path.Attribute(MarkupTranslation.EmptyPath) == null)
+                path.SetAttributeValue(XName.Get("Path", "urn:projectz:import"), true);
+            foreach (var attribute in path.Attributes().Where(a => MarkupTranslation.PathProperties.Contains(a.Name.LocalName)).ToArray()) attribute.Remove();
+            foreach (var property in path.Elements().Where(n => n.Name.LocalName.StartsWith("Path.", StringComparison.Ordinal)))
+                property.Name = property.Name.Namespace + "Image." + property.Name.LocalName[5..];
+        }
         foreach (var browser in nativeDocument.Root!.DescendantsAndSelf().Where(n => n.Name.LocalName is "WebView2" or "WebView2CompositionControl"))
         {
             browser.Name = browser.Name.Namespace + "Border";
@@ -177,6 +188,11 @@ public static class XamlLoader
                     }
                     browserAdapter.CreationProperties = creation;
                 }
+            }
+            if (node.Attribute(MarkupTranslation.EmptyPath) != null)
+            {
+                native.SuppressVisual = true;
+                native.isMouseBypassEnabled = true;
             }
             if (wrapper is Window window) window.Title = (string?)node.Attribute("Title") ?? "";
             wrapper.MarkupSetter = (property, value) => parser.SetImportedProperty(native, property, System.Convert.ToString(value, CultureInfo.InvariantCulture));

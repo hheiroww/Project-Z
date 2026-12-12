@@ -23,6 +23,7 @@
     <Compile Include="../Project Z WPF Compatibility/XamlSupport.cs" Link="XamlSupport.cs" />
     <Compile Include="../Project Z WPF Compatibility/NativeMarkup.cs" Link="NativeMarkup.cs" />
     <Compile Include="../Project Z WPF Compatibility/MarkupTranslation.cs" Link="MarkupTranslation.cs" />
+    <Compile Include="../Project Z WPF Compatibility/LinePathData.cs" Link="LinePathData.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="ProjectZ.XamlTools.targets" Pack="true" PackagePath="buildTransitive/ProjectZ.XamlTools.targets" />

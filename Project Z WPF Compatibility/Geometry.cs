@@ -39,7 +39,7 @@ namespace ProjectZ.WpfCompatibility.Media
     public class PointCollection : ObservableCollection<Point> { public PointCollection() { } public PointCollection(IEnumerable<Point> points) { foreach (var point in points) Add(point); } }
     public abstract class Geometry : Animation.Animatable
     {
-        public static Geometry Parse(string data) => new EmptyGeometry { Data = data };
+        public static Geometry Parse(string data) => LinePathData.Parse(data) is { } figures ? new LinePathGeometry(figures) : new EmptyGeometry { Data = data };
         sealed class EmptyGeometry : Geometry { public string Data { get; init; } = ""; }
     }
     public class RectangleGeometry : Geometry

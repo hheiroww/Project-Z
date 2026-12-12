@@ -49,7 +49,8 @@ Namespace [Shared].Drawing.Designer
                     Dim wrap = DirectCast(item, WrapPanel)
                     wrap.HorizontalSpacing = 0 : wrap.VerticalSpacing = 0
                 End If
-                If {"Window", "UserControl", "ContentControl", "Border", "Grid", "DockPanel", "StackPanel", "WrapPanel", "TabItem", "Menu"}.Contains(xml.LocalName) Then
+                If {"Window", "UserControl", "ContentControl", "Border", "Grid", "DockPanel", "StackPanel", "WrapPanel", "TabItem", "Menu"}.Contains(xml.LocalName) OrElse
+                    (TypeOf item Is Button AndAlso ImportedPathContent(item) IsNot Nothing) Then
                     Dim lastPosition As New Vector2(Single.NaN)
                     Dim lastSize As New Vector2(Single.NaN)
                     Dim lastRevision = -1
@@ -77,6 +78,11 @@ Namespace [Shared].Drawing.Designer
             Return item.Children.Where(Function(c) nodes.ContainsKey(c) AndAlso c.isVisible).ToArray()
         End Function
 
+        Private Function ImportedPathContent(item As SceneElement) As SceneElement
+            Return item.Children.FirstOrDefault(Function(child) nodes.ContainsKey(child) AndAlso
+                nodes(child).HasAttribute("Path", "urn:projectz:import"))
+        End Function
+
         Public Function Measure(item As SceneElement, width As Single) As Vector2
             Dim xml = nodes(item)
             Dim available = Math.Max(1, width - item.Margin.Left - item.Margin.Right)
@@ -96,8 +102,14 @@ Namespace [Shared].Drawing.Designer
                 End If
             ElseIf TypeOf item Is Button Then
                 Dim button = DirectCast(item, Button)
-                Dim textSize = scene.MeasureText(button.Font, button.Text)
-                desired = ControlDesired(item, available, textSize.X + 10, Math.Max(28, textSize.Y))
+                Dim path = ImportedPathContent(item)
+                If path IsNot Nothing AndAlso path.isVisible Then
+                    Dim content = Measure(path, available - item.Padding.Left - item.Padding.Right)
+                    desired = ControlDesired(item, available, content.X, content.Y)
+                Else
+                    Dim textSize = scene.MeasureText(button.Font, button.Text)
+                    desired = ControlDesired(item, available, textSize.X + 10, Math.Max(28, textSize.Y))
+                End If
             ElseIf TypeOf item Is RadioButton Then
                 Dim radio = DirectCast(item, RadioButton)
                 Dim textSize = scene.MeasureText(radio.Font, radio.Content)

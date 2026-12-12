@@ -163,6 +163,7 @@ public sealed class BindingExpression : IDisposable
         if (type == typeof(Thickness)) { var parts = value.ToString()!.Split(',').Select(p => double.Parse(p, CultureInfo.InvariantCulture)).ToArray(); return parts.Length == 1 ? new Thickness(parts[0]) : parts.Length == 2 ? new Thickness(parts[0], parts[1], parts[0], parts[1]) : new Thickness(parts[0], parts[1], parts[2], parts[3]); }
         if (type == typeof(CornerRadius)) { var parts = value.ToString()!.Split(',').Select(p => double.Parse(p, CultureInfo.InvariantCulture)).ToArray(); return parts.Length == 1 ? new CornerRadius(parts[0]) : new CornerRadius(parts[0], parts[1], parts[2], parts[3]); }
         if (type == typeof(TextDecorationCollection)) { var decorations = new TextDecorationCollection(); foreach (var name in value.ToString()!.Split(',')) decorations.Add(new TextDecoration { Location = Enum.Parse<TextDecorationLocation>(name.Trim(), true) }); return decorations; }
+        if (type == typeof(Media.Geometry)) return Media.Geometry.Parse(value.ToString()!);
         if (type == typeof(Media.ImageSource)) return new Media.Imaging.BitmapImage(new Uri(value.ToString()!, UriKind.RelativeOrAbsolute));
         if (type.IsEnum) return Enum.Parse(type, value.ToString()!);
         return System.Convert.ChangeType(value, type, CultureInfo.CurrentCulture);
