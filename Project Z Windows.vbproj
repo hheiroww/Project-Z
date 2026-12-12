@@ -29,10 +29,13 @@
 	<PackageIcon>project-z-icon.png</PackageIcon>
 	<PackageProjectUrl>https://github.com/hheiroww/Project-Z</PackageProjectUrl>
 	<ProjectZGraphicsBackend Condition="'$(ProjectZGraphicsBackend)' == ''">DirectX12</ProjectZGraphicsBackend>
+	<PackageId Condition="'$(ProjectZGraphicsBackend)' == 'Vulkan'">ProjectZ.Vulkan</PackageId>
+	<ProjectZVulkanRuntimeVersion>3.8.6.1</ProjectZVulkanRuntimeVersion>
 	<TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);IncludeProjectZVectorText</TargetsForTfmSpecificBuildOutput>
 	<DefineConstants Condition="'$(ProjectZGraphicsBackend)' == 'DirectX12'">$(DefineConstants),PROJECTZ_DIRECTX12=-1</DefineConstants>
 	<DefineConstants Condition="'$(ProjectZGraphicsBackend)' == 'DirectX11'">$(DefineConstants),PROJECTZ_DIRECTX11=-1</DefineConstants>
 	<DefineConstants Condition="'$(ProjectZGraphicsBackend)' == 'OpenGL'">$(DefineConstants),PROJECTZ_OPENGL=-1</DefineConstants>
+	<DefineConstants Condition="'$(ProjectZGraphicsBackend)' == 'Vulkan'">$(DefineConstants),PROJECTZ_VULKAN=-1</DefineConstants>
 </PropertyGroup>
 
 <ItemGroup>
@@ -76,11 +79,13 @@
 	<Page Remove="ProjectTemplate\**" />
 </ItemGroup>
 
-<!-- MonoGame 3.8.5.1 native DX12 is the default. WindowsDX remains available
-       as a migration fallback through -p:ProjectZGraphicsBackend=DirectX11. -->
+<!-- Native DX12 is the default. Vulkan uses the same managed MonoGame framework
+     and its own native runtime and compiled effects. -->
 <ItemGroup>
 	<PackageReference Include="MonoGame.Framework.Native" Version="3.8.5.1" Condition="'$(ProjectZGraphicsBackend)' == 'DirectX12'" />
 	<PackageReference Include="MonoGame.Runtime.Windows.DX12" Version="3.8.5.1" Condition="'$(ProjectZGraphicsBackend)' == 'DirectX12'" />
+	<PackageReference Include="MonoGame.Framework.Native" Version="$(ProjectZVulkanRuntimeVersion)" Condition="'$(ProjectZGraphicsBackend)' == 'Vulkan'" />
+	<PackageReference Include="MonoGame.Runtime.Windows.Vulkan" Version="$(ProjectZVulkanRuntimeVersion)" Condition="'$(ProjectZGraphicsBackend)' == 'Vulkan'" />
 	<PackageReference Include="MonoGame.Framework.WindowsDX" Version="3.8.5.1" Condition="'$(ProjectZGraphicsBackend)' == 'DirectX11'" />
 	<PackageReference Include="MonoGame.Framework.DesktopGL" Version="3.8.5.1" Condition="'$(ProjectZGraphicsBackend)' == 'OpenGL'" />
 	<PackageReference Include="LibTessDotNet" Version="1.1.15" />
@@ -90,7 +95,7 @@
 </ItemGroup>
 
 <Target Name="ValidateProjectZGraphicsBackend" BeforeTargets="PrepareForBuild">
-	<Error Condition="'$(ProjectZGraphicsBackend)' != 'DirectX12' and '$(ProjectZGraphicsBackend)' != 'DirectX11' and '$(ProjectZGraphicsBackend)' != 'OpenGL'" Text="ProjectZGraphicsBackend must be DirectX12, DirectX11 or OpenGL." />
+	<Error Condition="'$(ProjectZGraphicsBackend)' != 'DirectX12' and '$(ProjectZGraphicsBackend)' != 'DirectX11' and '$(ProjectZGraphicsBackend)' != 'OpenGL' and '$(ProjectZGraphicsBackend)' != 'Vulkan'" Text="ProjectZGraphicsBackend must be DirectX12, DirectX11, OpenGL or Vulkan." />
     <Error Condition="'$(BuildProjectZWindowsArm64)' == 'true' and '$(ProjectZGraphicsBackend)' == 'DirectX12' and (!Exists('$(ProjectZArm64NativeRuntimeDirectory)/mgruntime.dll') or !Exists('$(ProjectZArm64NativeRuntimeDirectory)/runtime.json'))"
            Text="The Windows ARM64 package requires the patched MonoGame runtime and runtime.json. Set ProjectZArm64NativeRuntimeDirectory to the payload built by ThirdParty/MonoGame.Native/Build.ps1." />
 </Target>
@@ -118,21 +123,23 @@
     <XamlShaderProfile Condition="'$(ProjectZGraphicsBackend)' == 'DirectX12'">DirectX_12</XamlShaderProfile>
     <XamlShaderProfile Condition="'$(ProjectZGraphicsBackend)' == 'DirectX11'">DirectX_11</XamlShaderProfile>
     <XamlShaderProfile Condition="'$(ProjectZGraphicsBackend)' == 'OpenGL'">OpenGL</XamlShaderProfile>
+    <XamlShaderProfile Condition="'$(ProjectZGraphicsBackend)' == 'Vulkan'">Vulkan</XamlShaderProfile>
     <XamlShaderDefines>$(ProjectZGraphicsBackend.ToUpperInvariant())</XamlShaderDefines>
     <XamlShaderDefines Condition="'$(ProjectZGraphicsBackend)' == 'OpenGL'">PROJECTZ_OPENGL</XamlShaderDefines>
+    <XamlShaderDefineArgs Condition="'$(ProjectZGraphicsBackend)' != 'Vulkan'">/Defines:$(XamlShaderDefines)</XamlShaderDefineArgs>
   </PropertyGroup>
   <Target Name="CompileProjectZXamlShaders" BeforeTargets="PrepareResources" Inputs="Resources\XamlEffects.fx;Resources\DesktopBlur.fx;.config\dotnet-tools.json" Outputs="$(IntermediateOutputPath)XamlEffects.$(ProjectZGraphicsBackend).mgfx;$(IntermediateOutputPath)DesktopBlur.$(ProjectZGraphicsBackend).mgfx">
     <Exec Command="&quot;$(_ProjectZDotNetHost)&quot; tool restore" WorkingDirectory="$(MSBuildProjectDirectory)" />
-    <Exec Command="&quot;$(_ProjectZDotNetHost)&quot; tool run mgfxc -- &quot;$(MSBuildProjectDirectory)\Resources\XamlEffects.fx&quot; &quot;$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)XamlEffects.$(ProjectZGraphicsBackend).mgfx', '$(MSBuildProjectDirectory)'))&quot; /Profile:$(XamlShaderProfile) /Defines:$(XamlShaderDefines)" WorkingDirectory="$(MSBuildProjectDirectory)" />
-    <Exec Command="&quot;$(_ProjectZDotNetHost)&quot; tool run mgfxc -- &quot;$(MSBuildProjectDirectory)/Resources/DesktopBlur.fx&quot; &quot;$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)DesktopBlur.$(ProjectZGraphicsBackend).mgfx', '$(MSBuildProjectDirectory)'))&quot; /Profile:$(XamlShaderProfile) /Defines:$(XamlShaderDefines)" WorkingDirectory="$(MSBuildProjectDirectory)" />
+    <Exec Command="&quot;$(_ProjectZDotNetHost)&quot; tool run mgfxc -- &quot;$(MSBuildProjectDirectory)\Resources\XamlEffects.fx&quot; &quot;$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)XamlEffects.$(ProjectZGraphicsBackend).mgfx', '$(MSBuildProjectDirectory)'))&quot; /Profile:$(XamlShaderProfile) $(XamlShaderDefineArgs)" WorkingDirectory="$(MSBuildProjectDirectory)" />
+    <Exec Command="&quot;$(_ProjectZDotNetHost)&quot; tool run mgfxc -- &quot;$(MSBuildProjectDirectory)/Resources/DesktopBlur.fx&quot; &quot;$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)DesktopBlur.$(ProjectZGraphicsBackend).mgfx', '$(MSBuildProjectDirectory)'))&quot; /Profile:$(XamlShaderProfile) $(XamlShaderDefineArgs)" WorkingDirectory="$(MSBuildProjectDirectory)" />
   </Target>
-  <Target Name="CompileProjectZOpenGLFxaa" BeforeTargets="PrepareResources" Condition="'$(ProjectZGraphicsBackend)' == 'OpenGL'" DependsOnTargets="CompileProjectZXamlShaders" Inputs="Resources\FXAA.fx;.config\dotnet-tools.json" Outputs="$(IntermediateOutputPath)FXAA.OpenGL.mgfx">
-    <Exec Command="&quot;$(_ProjectZDotNetHost)&quot; tool run mgfxc -- &quot;$(MSBuildProjectDirectory)\Resources\FXAA.fx&quot; &quot;$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)FXAA.OpenGL.mgfx', '$(MSBuildProjectDirectory)'))&quot; /Profile:OpenGL" WorkingDirectory="$(MSBuildProjectDirectory)" />
+  <Target Name="CompileProjectZFxaa" BeforeTargets="PrepareResources" Condition="'$(ProjectZGraphicsBackend)' == 'OpenGL' or '$(ProjectZGraphicsBackend)' == 'Vulkan'" DependsOnTargets="CompileProjectZXamlShaders" Inputs="Resources\FXAA.fx;.config\dotnet-tools.json" Outputs="$(IntermediateOutputPath)FXAA.$(ProjectZGraphicsBackend).mgfx">
+    <Exec Command="&quot;$(_ProjectZDotNetHost)&quot; tool run mgfxc -- &quot;$(MSBuildProjectDirectory)\Resources\FXAA.fx&quot; &quot;$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)FXAA.$(ProjectZGraphicsBackend).mgfx', '$(MSBuildProjectDirectory)'))&quot; /Profile:$(XamlShaderProfile)" WorkingDirectory="$(MSBuildProjectDirectory)" />
   </Target>
   <ItemGroup>
     <EmbeddedResource Include="$(IntermediateOutputPath)XamlEffects.$(ProjectZGraphicsBackend).mgfx" LogicalName="ProjectZ.Resources.XamlEffects.mgfx" />
     <EmbeddedResource Include="$(IntermediateOutputPath)DesktopBlur.$(ProjectZGraphicsBackend).mgfx" LogicalName="ProjectZ.Resources.DesktopBlur.mgfx" />
-    <EmbeddedResource Include="$(IntermediateOutputPath)FXAA.OpenGL.mgfx" LogicalName="ProjectZ.Resources.FXAA.mgfx" Condition="'$(ProjectZGraphicsBackend)' == 'OpenGL'" />
+    <EmbeddedResource Include="$(IntermediateOutputPath)FXAA.$(ProjectZGraphicsBackend).mgfx" LogicalName="ProjectZ.Resources.FXAA.mgfx" Condition="'$(ProjectZGraphicsBackend)' == 'OpenGL' or '$(ProjectZGraphicsBackend)' == 'Vulkan'" />
     <EmbeddedResource Include="Windows\ShaderEditing\**\*.xaml" LogicalName="ProjectZ.ShaderEditing.%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
@@ -168,7 +175,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="Extensions\ProjectZ.Diagnostics.targets" Pack="true" PackagePath="buildTransitive\ProjectZ.targets" />
+    <None Include="Extensions\ProjectZ.Diagnostics.targets" Pack="true" PackagePath="buildTransitive\ProjectZ.targets">
+      <PackagePath Condition="'$(ProjectZGraphicsBackend)' == 'Vulkan'">buildTransitive\ProjectZ.Vulkan.targets</PackagePath>
+    </None>
     <None Include="Extensions\ProjectZ.WindowsRuntime.targets" Pack="true" PackagePath="buildTransitive\ProjectZ.WindowsRuntime.targets" />
     <None Include="Project Z XAML Codegen\ProjectZ.NativeXaml.targets" Pack="true" PackagePath="tools\xaml-codegen\ProjectZ.NativeXaml.targets" />
     <None Include="Project Z XAML Codegen\ProjectZ.RenderingQuality.targets" Pack="true" PackagePath="tools\xaml-codegen\ProjectZ.RenderingQuality.targets" />

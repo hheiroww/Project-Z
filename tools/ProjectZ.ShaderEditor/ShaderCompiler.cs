@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace ProjectZ.ShaderEditor;
 
-public enum ShaderBackend { DirectX12, DirectX11 }
+public enum ShaderBackend { DirectX12, DirectX11, Vulkan }
 
 public sealed record ShaderCompileResult(bool Success, byte[]? Bytecode, string Diagnostics, string SourcePath, string OutputPath);
 
@@ -18,6 +18,7 @@ public static class ShaderCompiler
         {
             ShaderBackend.DirectX12 => "DirectX_12",
             ShaderBackend.DirectX11 => "DirectX_11",
+            ShaderBackend.Vulkan => "Vulkan",
             _ => throw new ArgumentOutOfRangeException(nameof(backend))
         };
         string staging = Path.GetFullPath(stagingDirectory);
@@ -49,7 +50,8 @@ public static class ShaderCompiler
         startInfo.ArgumentList.Add(sourcePath);
         startInfo.ArgumentList.Add(compilingPath);
         startInfo.ArgumentList.Add($"/Profile:{profile}");
-        startInfo.ArgumentList.Add($"/Defines:{backend.ToString().ToUpperInvariant()}");
+        if (backend != ShaderBackend.Vulkan)
+            startInfo.ArgumentList.Add($"/Defines:{backend.ToString().ToUpperInvariant()}");
 
         using var process = new Process { StartInfo = startInfo };
         try

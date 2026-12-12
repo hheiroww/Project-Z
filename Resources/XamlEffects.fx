@@ -1,4 +1,4 @@
-#if DIRECTX12
+#if DIRECTX12 || VULKAN
 #define PS_MODEL ps_6_0
 #define PS_TARGET SV_Target0
 Texture2D SourceTexture : register(t0);

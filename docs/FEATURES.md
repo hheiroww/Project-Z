@@ -12,6 +12,14 @@ The MonoGame WindowsDX backend remains available as a migration fallback:
 dotnet build "Project Z Windows.vbproj" -p:ProjectZGraphicsBackend=DirectX11
 ```
 
+To build a Windows application against the Vulkan renderer, set `ProjectZGraphicsBackend=Vulkan` on the application build and reference the Project-Z Windows project. It selects the MonoGame Windows Vulkan runtime and compiles the built-in effects for Vulkan. Windows must have a Vulkan driver for the graphics adapter.
+
+```powershell
+dotnet build "YourApp.csproj" -p:ProjectZGraphicsBackend=Vulkan
+```
+
+For a Windows x64 application that should select the renderer at startup, use the [automatic graphics launcher](../tools/ProjectZ.GraphicsLauncher/README.md). It prefers Vulkan for a compatible primary AMD adapter.
+
 The native DX12 runtime is published for Windows x64 and ARM64. Project Z's Windows applications and VST3 host therefore target x64 by default.
 
 ### Native Windows composition and resizing

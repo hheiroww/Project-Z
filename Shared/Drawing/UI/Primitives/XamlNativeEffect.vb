@@ -29,6 +29,8 @@ Namespace [Shared].Drawing.UI.Primitives
         Private Const MgfxVersion As Byte = 11
 #If PROJECTZ_DIRECTX12 Then
         Private Const MgfxProfile As Byte = 2
+#ElseIf PROJECTZ_VULKAN Then
+        Private Const MgfxProfile As Byte = 80
 #Else
         Private Const MgfxProfile As Byte = 1
 #End If
@@ -43,7 +45,7 @@ Namespace [Shared].Drawing.UI.Primitives
                 Throw New ArgumentException("Expected compiled MGFX shader bytecode.", NameOf(bytecode))
             End If
             If bytecode(4) <> MgfxVersion OrElse bytecode(5) <> MgfxProfile Then
-                Throw New ArgumentException("The compiled effect must match this Project-Z build's DirectX backend and MGFX version.", NameOf(bytecode))
+                Throw New ArgumentException("The compiled effect must match this Project-Z build's graphics backend and MGFX version.", NameOf(bytecode))
             End If
             Return New XamlNativeEffect With {.Kind = XamlEffectKind.CompiledShader, .compiledShader = DirectCast(bytecode.Clone(), Byte())}
         End Function

@@ -12,7 +12,7 @@ Public NotInheritable Class GraphicsDiagnostics
         devices.GetValue(device, Function(key)
                                     Try
                                         ApplicationDiagnostics.Log("Graphics backend=" & Global.ProjectZ.Shared.Drawing.GraphicsBackendInfo.Current.ToString() &
-                                            "; adapter=" & key.Adapter.Description & "; profile=" & key.GraphicsProfile.ToString())
+                                            "; adapter=" & If(String.IsNullOrWhiteSpace(key.Adapter.Description), key.Adapter.DeviceName, key.Adapter.Description) & "; profile=" & key.GraphicsProfile.ToString())
                                         Using currentProcess = Global.System.Diagnostics.Process.GetCurrentProcess()
                                             For Each loaded As ProcessModule In currentProcess.Modules
                                                 If String.Equals(loaded.ModuleName, "mgruntime.dll", StringComparison.OrdinalIgnoreCase) Then

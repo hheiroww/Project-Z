@@ -3,7 +3,7 @@
 // For MonoGame
 //-----------------------------------------------------------------------------
 
-#if DIRECTX12
+#if DIRECTX12 || VULKAN
     #define VS_SHADERMODEL vs_6_0
     #define PS_SHADERMODEL ps_6_0
     #define PS_TARGET SV_Target0
@@ -19,10 +19,15 @@
 #endif
 
 // Parameters
+#if VULKAN
+float EdgeThreshold;
+float SubPixelAliasingRemoval;
+#else
 float EdgeThreshold = 0.125;
 float SubPixelAliasingRemoval = 0.75;
+#endif
 
-#if DIRECTX12
+#if DIRECTX12 || VULKAN
 Texture2D TextureSampler : register(t0);
 SamplerState TextureSamplerState : register(s0);
 #define SAMPLE_TEXTURE(uv) TextureSampler.Sample(TextureSamplerState, uv)

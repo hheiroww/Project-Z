@@ -23,8 +23,13 @@ Namespace Windows.ShaderEditing
 
 #If PROJECTZ_DIRECTX12 Then
         Private Const Backend As ShaderBackend = ShaderBackend.DirectX12
+        Private Const BackendDisplayName As String = "DirectX 12"
+#ElseIf PROJECTZ_VULKAN Then
+        Private Const Backend As ShaderBackend = ShaderBackend.Vulkan
+        Private Const BackendDisplayName As String = "Vulkan"
 #Else
         Private Const Backend As ShaderBackend = ShaderBackend.DirectX11
+        Private Const BackendDisplayName As String = "DirectX 11"
 #End If
         Private Const GraphFilter As String = "Project-Z shader graph (*.pzshader)|*.pzshader"
         Private ReadOnly root As CanvasPanel
@@ -226,7 +231,7 @@ Namespace Windows.ShaderEditing
             Find(Of Button)("LoadImage").isVisible = showMediaControls
             Find(Of Button)("ResetImage").isVisible = showMediaControls
             Find(Of Button)("ExportEffect").isVisible = Not hosted AndAlso showMediaControls
-            Find(Of TextElement)("Backend").Text = If(Backend = ShaderBackend.DirectX12, "DirectX 12", "DirectX 11") &
+            Find(Of TextElement)("Backend").Text = BackendDisplayName &
                 If(document.IsSurface, " · Material preview", " · XAML pixel effect")
             ChangeMode(document.Mode)
         End Sub

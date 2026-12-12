@@ -24,8 +24,8 @@ Namespace [Shared].Drawing
         Friend Property RenderScale As Vector2 = Vector2.One
         Public ReadOnly Property AntiAliasingTechnique As String
             Get
-#If PROJECTZ_DIRECTX12 Then
-                ' MonoGame 3.8.5.1's native DX12 render-target allocation ignores MSAA.
+#If PROJECTZ_DIRECTX12 OrElse PROJECTZ_VULKAN Then
+                ' Supersampling keeps the native backends on single-sample render targets.
                 Return "SSAA"
 #Else
                 Return "MSAA"
@@ -115,7 +115,7 @@ Namespace [Shared].Drawing
         Public Function SupportedSamples(device As GraphicsDevice, requested As Integer) As Integer
             If requested = 0 Then Return 0
             If Not {2, 4, 8, 16}.Contains(requested) Then Throw New ArgumentOutOfRangeException(NameOf(requested))
-#If PROJECTZ_DIRECTX12 Then
+#If PROJECTZ_DIRECTX12 OrElse PROJECTZ_VULKAN Then
             Return requested
 #Else
             Dim cached As Integer

@@ -37,6 +37,7 @@ sealed class QualityProbe : Game
 
     protected override void LoadContent()
     {
+        results.Add($"INFO backend={GraphicsBackendInfo.Current}; adapter={GraphicsDevice.Adapter.DeviceName}");
         batch = new SpriteBatch(GraphicsDevice);
         resources = new ContentContainer(Content, GraphicsDevice);
         resources.LoadAllContent();

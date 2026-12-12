@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <ProjectZShaderCompilerVersion>3.8.5.1</ProjectZShaderCompilerVersion>
-    <_ProjectZShaderCompilerFiles>$(NuGetPackageRoot)dotnet-mgfxc/$(ProjectZShaderCompilerVersion)/tools/net8.0/any/</_ProjectZShaderCompilerFiles>
+    <_ProjectZShaderCompilerFiles>$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))dotnet-mgfxc/$(ProjectZShaderCompilerVersion)/tools/net8.0/any/</_ProjectZShaderCompilerFiles>
   </PropertyGroup>
   <ItemGroup>
     <PackageDownload Include="dotnet-mgfxc" Version="[$(ProjectZShaderCompilerVersion)]" />

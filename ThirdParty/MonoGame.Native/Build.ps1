@@ -36,21 +36,35 @@ git -C $SourceRoot submodule update --init --depth 1 native/monogame/external/sd
 Check-NativeBuild 'MonoGame dependencies'
 git -C (Join-Path $SourceRoot 'native\monogame\external\sdl2') submodule update --init --depth 1 sdl
 Check-NativeBuild 'SDL source'
-$patch = Join-Path $PSScriptRoot 'GpuFence.patch'
-git -C $SourceRoot apply --reverse --check $patch 2>$null
-if($LASTEXITCODE -ne 0) {
-    git -C $SourceRoot apply --check $patch
-    Check-NativeBuild 'Graphics patch validation'
-    git -C $SourceRoot apply $patch
-    Check-NativeBuild 'Graphics patch application'
+foreach ($patchName in 'GpuFence.patch', 'WindowGraphicsFlags.patch') {
+    $patch = Join-Path $PSScriptRoot $patchName
+    git -C $SourceRoot apply --reverse --check --ignore-space-change $patch 2>$null
+    if($LASTEXITCODE -ne 0) {
+        git -C $SourceRoot apply --check --ignore-space-change $patch
+        Check-NativeBuild "$patchName validation"
+        git -C $SourceRoot apply --ignore-space-change $patch
+        Check-NativeBuild "$patchName application"
+    }
 }
 Push-Location $repo
 try {
     dotnet tool restore
     Check-NativeBuild 'Pinned shader compiler restore'
-    foreach($effect in Get-ChildItem (Join-Path $SourceRoot 'MonoGame.Framework\Platform\Graphics\Effect\Resources') -Filter '*.fx') {
+    $globalPackages = (& dotnet nuget locals global-packages --list | Select-Object -Last 1) -replace '^[^:]+:\s*', ''
+    Check-NativeBuild 'Locate shader compiler package cache'
+} finally { Pop-Location }
+$toolManifest = Get-Content -LiteralPath (Join-Path $repo '.config\dotnet-tools.json') -Raw | ConvertFrom-Json
+$toolVersion = $toolManifest.tools.'dotnet-mgfxc'.version
+$toolDirectory = Join-Path $globalPackages "dotnet-mgfxc\$toolVersion\tools"
+$shaderCompiler = Get-ChildItem -LiteralPath $toolDirectory -Recurse -Filter 'mgfxc.dll' | Select-Object -First 1
+if (!$shaderCompiler) { throw 'The pinned shader compiler was not found.' }
+$shaderDirectory = Join-Path $SourceRoot 'MonoGame.Framework\Platform\Graphics\Effect\Resources'
+Push-Location -LiteralPath $shaderDirectory
+try {
+    foreach($effect in Get-ChildItem -LiteralPath $shaderDirectory -Filter '*.fx') {
         $output = Join-Path $SourceRoot ('native\monogame\directx12\'+$effect.BaseName+'.dx12.mgfxo.h')
-        dotnet tool run mgfxc -- $effect.FullName $output /Profile:DirectX_12
+        # MGFX embeds this argument verbatim in the compiled shader.
+        dotnet $shaderCompiler.FullName $effect.Name $output /Profile:DirectX_12
         Check-NativeBuild 'Native shader compilation'
     }
 } finally { Pop-Location }
@@ -59,12 +73,18 @@ Check-NativeBuild 'Native configuration'
 & $cmake --build $BuildRoot --config Release --parallel 8
 Check-NativeBuild 'Native compilation'
 if($Tests) {
-    & (Join-Path $BuildRoot 'Release\ProjectZFenceWait.exe')
-    Check-NativeBuild 'Real GPU fence tests'
+    $previousDisabledDrivers = $env:VK_LOADER_DRIVERS_DISABLE
+    try {
+        $env:VK_LOADER_DRIVERS_DISABLE = '*'
+        & (Join-Path $BuildRoot 'Release\ProjectZFenceWait.exe')
+        Check-NativeBuild 'DX12 window and GPU fence tests'
+    } finally {
+        $env:VK_LOADER_DRIVERS_DISABLE = $previousDisabledDrivers
+    }
 }
 New-Item -ItemType Directory $OutputDirectory -Force | Out-Null
 Copy-Item (Join-Path $BuildRoot 'Release\mgruntime.dll') $OutputDirectory -Force
 Copy-Item (Join-Path $BuildRoot 'Release\mgruntime.pdb') $OutputDirectory -Force
 $hash = (Get-FileHash (Join-Path $OutputDirectory 'mgruntime.dll')).Hash
-[ordered]@{version='3.8.5.1-projectz.1';upstreamCommit=$commit;sha256=$hash} | ConvertTo-Json | Set-Content (Join-Path $OutputDirectory 'runtime.json') -Encoding utf8
+[ordered]@{version='3.8.5.1-projectz.2';upstreamCommit=$commit;sha256=$hash} | ConvertTo-Json | Set-Content (Join-Path $OutputDirectory 'runtime.json') -Encoding utf8
 Write-Output "Built Project-Z native DX12 runtime ($Architecture); SHA256=$hash"

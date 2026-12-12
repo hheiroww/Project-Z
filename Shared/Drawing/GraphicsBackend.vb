@@ -4,6 +4,7 @@ Namespace [Shared].Drawing
         DirectX12
         DirectX11
         OpenGL
+        Vulkan
     End Enum
 
     Public NotInheritable Class GraphicsBackendInfo
@@ -17,6 +18,8 @@ Namespace [Shared].Drawing
                 Return ProjectZGraphicsBackend.DirectX11
 #ElseIf PROJECTZ_OPENGL Then
                 Return ProjectZGraphicsBackend.OpenGL
+#ElseIf PROJECTZ_VULKAN Then
+                Return ProjectZGraphicsBackend.Vulkan
 #Else
                 Return ProjectZGraphicsBackend.DirectX12
 #End If

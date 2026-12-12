@@ -1,6 +1,6 @@
 // Separable Gaussian, paired bilinear taps: 17 texels in nine texture reads.
 // Input is prefiltered at reduced resolution; the final material uses stable noise.
-#if DIRECTX12
+#if DIRECTX12 || VULKAN
 #define PS_MODEL ps_6_0
 #define PS_TARGET SV_Target0
 Texture2D SourceTexture : register(t0);
