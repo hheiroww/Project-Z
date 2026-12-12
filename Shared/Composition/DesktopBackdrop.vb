@@ -47,6 +47,9 @@ Namespace [Shared].Composition
         Private stopped As Boolean
         Private failed As Boolean
         Private disposed As Boolean
+        Private openingTask As Task(Of IDesktopCaptureSource)
+        Private retiringOpen As Task
+        Private openingWindows As (Owner As IntPtr, Geometry As IntPtr)
         Private lastRequest As DesktopBackdropRequests.Request
         Private input As Texture2D
         Private scratch, blurred As RenderTarget2D
@@ -109,7 +112,27 @@ Namespace [Shared].Composition
             If failed Then Return
             Try
                 If source Is Nothing Then
-                    source = If(CaptureSourceFactory Is Nothing, DesktopCaptureFactory.Create(NativeWindowHandle, GeometryWindowHandle), CaptureSourceFactory.Invoke())
+                    Dim windows = (NativeWindowHandle, GeometryWindowHandle)
+                    If openingTask IsNot Nothing AndAlso Not openingWindows.Equals(windows) Then RetireOpening()
+                    If retiringOpen IsNot Nothing Then
+                        If Not retiringOpen.IsCompleted Then Return
+                        retiringOpen = Nothing
+                    End If
+                    If openingTask IsNot Nothing Then
+                        If Not openingTask.IsCompleted Then Return
+                        Dim completed = openingTask
+                        openingTask = Nothing
+                        source = completed.GetAwaiter().GetResult()
+                    ElseIf CaptureSourceFactory IsNot Nothing Then
+                        source = CaptureSourceFactory.Invoke()
+                    ElseIf OperatingSystem.IsWindows() Then
+                        Dim owner = NativeWindowHandle, geometry = GeometryWindowHandle
+                        If owner = IntPtr.Zero Then Return
+                        BeginOpening(Function() DesktopCaptureFactory.Create(owner, geometry))
+                        Return
+                    Else
+                        source = DesktopCaptureFactory.Create(NativeWindowHandle, GeometryWindowHandle)
+                    End If
                     If source Is Nothing OrElse Not source.ExcludesHostWindow Then Throw New DesktopCaptureUnavailableException(DesktopBackdropState.Unsupported, "The capture provider must exclude the host window without returning a black placeholder.")
                     _State = DesktopBackdropState.Starting
                 End If
@@ -188,7 +211,28 @@ Namespace [Shared].Composition
             Invalidate()
             RaiseEvent Unavailable(state, message)
         End Sub
+        Private Sub BeginOpening(create As Func(Of IDesktopCaptureSource))
+            ' Windows capture creates a separate D3D11 device and can wait on the driver.
+            ' A dedicated worker keeps that wait off the UI and out of the shared pool.
+            openingWindows = (NativeWindowHandle, GeometryWindowHandle)
+            openingTask = Task.Factory.StartNew(create, Threading.CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)
+            _State = DesktopBackdropState.Starting
+        End Sub
+
+        Private Sub RetireOpening()
+            If openingTask Is Nothing Then Return
+            retiringOpen = openingTask.ContinueWith(Sub(completed)
+                                                        If completed.IsCompletedSuccessfully Then
+                                                            completed.Result?.Dispose()
+                                                        Else
+                                                            Dim ignored = completed.Exception
+                                                        End If
+                                                    End Sub, TaskScheduler.Default)
+            openingTask = Nothing
+        End Sub
+
         Private Sub ReleaseCapture()
+            RetireOpening()
             Dim previous = source
             source = Nothing
             If previous IsNot Nothing Then

@@ -15,6 +15,7 @@ internal static class Program
     internal static int Checks;
     internal static readonly MethodInfo UpdateMethod = typeof(DesktopBackdrop).GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic)!;
     internal static readonly MethodInfo DrawMethod = typeof(DesktopBackdrop).GetMethod("Draw", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    private static readonly MethodInfo BeginOpening = typeof(DesktopBackdrop).GetMethod("BeginOpening", BindingFlags.Instance | BindingFlags.NonPublic)!;
     private static readonly FieldInfo CaptureDeadline = typeof(DesktopBackdrop).GetField("nextCaptureAt", BindingFlags.Instance | BindingFlags.NonPublic)!;
 
     [STAThread]
@@ -29,6 +30,8 @@ internal static class Program
             using var backdrop = Create(null!, source);
             Scheduling(backdrop, source);
             RetryIsolation(null!);
+            OpeningCompletes();
+            OpeningIsolation();
         }
         else
         {
@@ -75,6 +78,96 @@ internal static class Program
         Complete(backdrop, newSource);
         backdrop.Settings.Enabled = false;
         Update(backdrop);
+    }
+
+    private static void OpeningCompletes()
+    {
+        using var source = new ControlledSource(returnPixels: false);
+        using var backdrop = Create(null!, source);
+        using var starting = new ManualResetEventSlim();
+        using var completeOpen = new ManualResetEventSlim();
+        backdrop.CaptureSourceFactory = () => throw new InvalidOperationException("An active opening should supply the provider.");
+        Func<IDesktopCaptureSource> slowOpen = () =>
+        {
+            starting.Set();
+            if (!completeOpen.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException("Synthetic provider creation was not released.");
+            return source;
+        };
+
+        BeginOpening.Invoke(backdrop, [slowOpen]);
+        try
+        {
+            Require(starting.Wait(TimeSpan.FromSeconds(5)), "slow provider creation starts");
+            Update(backdrop);
+            Require(backdrop.State == DesktopBackdropState.Starting && source.Requests.IsEmpty, "update returns before the slow provider is available");
+        }
+        finally
+        {
+            completeOpen.Set();
+        }
+
+        Require(SpinWait.SpinUntil(() =>
+        {
+            Update(backdrop);
+            return source.Started.WaitOne(0);
+        }, TimeSpan.FromSeconds(5)), "the completed provider is adopted and captures");
+        Complete(backdrop, source);
+    }
+
+    private static void OpeningIsolation()
+    {
+        foreach (var (name, retire, reopen) in new (string, Action<DesktopBackdrop>, bool)[]
+        {
+            ("retry", backdrop => backdrop.Retry(), true),
+            ("disable", backdrop => backdrop.Settings.Enabled = false, true),
+            ("change window", backdrop => backdrop.NativeWindowHandle = new IntPtr(2), true),
+            ("dispose", backdrop => backdrop.Dispose(), false),
+        })
+        {
+            using var abandoned = new ControlledSource(returnPixels: false);
+            using var replacement = new ControlledSource(returnPixels: false);
+            using var backdrop = Create(null!, replacement);
+            using var starting = new ManualResetEventSlim();
+            using var completeOpen = new ManualResetEventSlim();
+            backdrop.NativeWindowHandle = new IntPtr(1);
+            int caller = Environment.CurrentManagedThreadId;
+            int worker = 0;
+            Func<IDesktopCaptureSource> slowOpen = () =>
+            {
+                worker = Environment.CurrentManagedThreadId;
+                starting.Set();
+                if (!completeOpen.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException("Synthetic provider creation was not released.");
+                return abandoned;
+            };
+
+            BeginOpening.Invoke(backdrop, [slowOpen]);
+            try
+            {
+                Require(starting.Wait(TimeSpan.FromSeconds(5)) && worker != caller, $"{name}: open runs off the caller thread");
+                Update(backdrop);
+                Require(backdrop.State == DesktopBackdropState.Starting && abandoned.Requests.IsEmpty, $"{name}: update returns while provider creation is still blocked");
+                retire(backdrop);
+                Update(backdrop);
+                Require(!abandoned.IsDisposed && replacement.Requests.IsEmpty, $"{name}: unfinished provider stays retired without overlapping replacement");
+            }
+            finally
+            {
+                completeOpen.Set();
+            }
+
+            Require(SpinWait.SpinUntil(() => abandoned.IsDisposed, TimeSpan.FromSeconds(5)), $"{name}: retired provider is disposed when creation finishes");
+            Require(abandoned.Requests.IsEmpty, $"{name}: retired provider is never read");
+            if (!reopen) continue;
+            backdrop.Settings.Enabled = true;
+            Require(SpinWait.SpinUntil(() =>
+            {
+                Update(backdrop);
+                return replacement.Started.WaitOne(0);
+            }, TimeSpan.FromSeconds(5)), $"{name}: replacement captures after retired creation finishes");
+            Complete(backdrop, replacement);
+            backdrop.Settings.Enabled = false;
+            Update(backdrop);
+        }
     }
 
     internal static void Require(bool value, string message)
