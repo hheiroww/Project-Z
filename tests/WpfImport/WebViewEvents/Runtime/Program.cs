@@ -37,8 +37,16 @@ internal static class Program
             var initialize = browser.EnsureCoreWebView2Async();
             Until(() => initialize.IsCompleted, "WebView2 initialization"); initialize.GetAwaiter().GetResult();
             Require(browser.CoreWebView2 != null, "imported WebView2 initializes the real installed browser runtime");
-            var handle = browser.NativeHostHandle;
-            Require(IsWindow(handle) && GetParent(handle) == surface.Handle, "browser host is a child HWND of the Project-Z window");
+            // Check the native tree before reading any managed handle, which can create
+            // a missing HWND and mask an invisible browser parked by WinForms.
+            var handle = IntPtr.Zero;
+            while ((handle = FindWindowExW(surface.Handle, handle, IntPtr.Zero, IntPtr.Zero)) != IntPtr.Zero)
+                if (Forms.Control.FromHandle(handle) is Forms.Panel) break;
+            Require(IsWindow(handle) && GetParent(handle) == surface.Handle && handle == browser.NativeHostHandle,
+                "browser panel is attached to the Project-Z HWND without a lazy handle read");
+            var browserWindow = FindWindowExW(handle, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            Require(IsWindow(browserWindow) && GetParent(browserWindow) == handle,
+                "the native WebView2 HWND was created inside the panel");
             var core = browser.CoreWebView2!;
             bool navigated = false, message = false, popup = false;
             browser.NavigationCompleted += (_, e) => { if (e.IsSuccess) navigated = true; };
@@ -60,13 +68,13 @@ internal static class Program
             }
             if (!IsWindowVisible(handle))
                 for (var node = browser.NativeElement; node != null; node = node.RoutedParent) Console.WriteLine($"BROWSER_LAYOUT {node.GetType().Name} bounds={node.Rectangle} visible={node.isVisible} suppressed={node.SuppressVisual} clip={node.Clip}:{node.ClippingRectangle} registered={surface.Scene.ContainsElement(node)} parentVisible={IsWindowVisible(surface.Handle)}");
-            Require(IsWindowVisible(handle), "native browser child is visible after layout");
+            Require(IsWindowVisible(browserWindow), "native browser child is visible after layout");
             Require(GetWindowRect(handle, out var hostBounds) && hostBounds.Right - hostBounds.Left == 300, "browser HWND follows native element bounds");
             var clip = CreateRectRgn(0, 0, 0, 0);
             try { Require(GetWindowRgn(handle, clip) != 0 && GetRgnBox(clip, out var clipped) != 0 && clipped.Right - clipped.Left == 280 && clipped.Bottom - clipped.Top == 160, "ancestor clipping limits the child HWND to its Project-Z viewport"); }
             finally { DeleteObject(clip); }
-            crop.Visibility = Visibility.Hidden; Frame(); Require(!IsWindowVisible(handle), "hiding a native ancestor hides the browser child");
-            crop.Visibility = Visibility.Visible; Frame(); Require(IsWindowVisible(handle), "showing the ancestor restores the browser child");
+            crop.Visibility = Visibility.Hidden; Frame(); Require(!IsWindowVisible(browserWindow), "hiding a native ancestor hides the browser child");
+            crop.Visibility = Visibility.Visible; Frame(); Require(IsWindowVisible(browserWindow) && GetParent(browserWindow) == handle, "showing the ancestor restores the browser child");
             void Click(FrameworkElement element, bool right = false) { var r = element.NativeElement.Rectangle; if (right) surface.DispatchRightClick(r.Center.X, r.Center.Y); else surface.DispatchClick(r.Center.X, r.Center.Y); }
             view.Events.Clear(); Click(action);
             Require(view.Events.SequenceEqual(new[] { "preview-root", "bubble-action", "bubble-root", "click" }) && ReferenceEquals(view.LastSource, action), "actual native pointer input invokes preview bubble and click handlers exactly once");
@@ -105,6 +113,7 @@ internal static class Program
     static void Require(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); Console.WriteLine("PASS " + message); }
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, IntPtr className, IntPtr title);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr window);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Rect rect);

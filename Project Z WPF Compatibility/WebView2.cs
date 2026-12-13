@@ -52,7 +52,7 @@ public class WebView2 : Control
     public CoreWebView2 CoreWebView2 => browser?.CoreWebView2;
 #nullable restore
     public Exception? InitializationException { get; private set; }
-    public IntPtr NativeHostHandle => panel?.Handle ?? IntPtr.Zero;
+    public IntPtr NativeHostHandle => panel is { IsHandleCreated: true } ? panel.Handle : IntPtr.Zero;
     public Uri? Source
     {
         get => browser?.Source ?? source;
@@ -178,16 +178,24 @@ public class WebView2 : Control
         browser.SourceChanged += (_, e) => { if (!IsDisposed) { Changed(nameof(Source)); Changed(nameof(CanGoBack)); Changed(nameof(CanGoForward)); SourceChanged?.Invoke(this, e); } };
         browser.WebMessageReceived += (_, e) => { if (!IsDisposed) WebMessageReceived?.Invoke(this, e); };
         browser.Enter += (_, _) => { if (!IsDisposed) Focus(); };
+        CreateChildHandles(panel, browser);
+        application.AttachNativeMessageHost(); messageHostAttached = true;
+        Arrange();
+    }
+    static void CreateChildHandles(ChildPanel host, NativeBrowser child)
+    {
         var context = SynchronizationContext.Current;
         var autoInstall = Forms.WindowsFormsSynchronizationContext.AutoInstall;
         try
         {
             Forms.WindowsFormsSynchronizationContext.AutoInstall = false;
-            panel.Controls.Add(browser); panel.CreateControl(); browser.CreateControl();
+            // CreateControl skips hidden controls. Create the panel HWND first, even on a
+            // background tab, or WinForms parks the browser under a message-only window.
+            _ = host.Handle;
+            host.Controls.Add(child);
+            _ = child.Handle;
         }
         finally { Forms.WindowsFormsSynchronizationContext.AutoInstall = autoInstall; SynchronizationContext.SetSynchronizationContext(context); }
-        application.AttachNativeMessageHost(); messageHostAttached = true;
-        Arrange();
     }
     void ArrangeBeforeDraw(Microsoft.Xna.Framework.GameTime time) { if (panel != null && !IsDisposed) Arrange(); }
     public void Arrange()
