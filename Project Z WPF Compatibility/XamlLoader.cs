@@ -194,6 +194,15 @@ public static class XamlLoader
                 native.SuppressVisual = true;
                 native.isMouseBypassEnabled = true;
             }
+            // A composed tab header is mounted inside the native button. Its
+            // decorative layout must allow that button to receive caption clicks,
+            // while interactive controls inside the same header keep their hits.
+            if (node.Name.LocalName is "Grid" or "StackPanel" or "DockPanel" or "WrapPanel" or "Canvas" or "UniformGrid" or "Border" &&
+                node.Ancestors().Any(ancestor => ancestor.Name.LocalName == "TabItem.Header") &&
+                node.Attribute("IsHitTestVisible") == null &&
+                !expressions.Any(property => property.Name == name && property.Property == "IsHitTestVisible") &&
+                !templateEvents.Any(handler => handler.Name == name && handler.Event.Contains("Mouse", StringComparison.Ordinal)))
+                wrapper.IsHitTestVisible = false;
             if (wrapper is Window window) window.Title = (string?)node.Attribute("Title") ?? "";
             wrapper.MarkupSetter = (property, value) => parser.SetImportedProperty(native, property, System.Convert.ToString(value, CultureInfo.InvariantCulture));
             if (wrapper is Grid grid) grid.DefinitionsChanged = parser.InvalidateImportedLayout;

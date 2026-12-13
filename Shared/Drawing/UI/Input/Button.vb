@@ -190,7 +190,9 @@ Namespace [Shared].Drawing.UI.Input
         End Sub
 
         Private Sub DoAutoSize()
-            If Scene Is Nothing Then Return
+            ' An imported measure/arrange pass owns the final button box,
+            ' including its padding and minimum size.
+            If Scene Is Nothing OrElse ImportedMeasure IsNot Nothing Then Return
             Select Case AutoSize
                 Case ButtonAutoSize.X
                     Size = New Vector2(Scene.MeasureText(Font, Text).X + Padding.Left + Padding.Right, Size.Y)
