@@ -48,7 +48,13 @@ public class ItemsControl : Control
     {
         Items = new(this);
         Listen("SelectionChanged", _ => { if (!refreshing) SynchronizeSelection(); });
-        if (native is Native.ListBox list) { list.ItemIsEnabled = IsItemEnabled; list.ItemAppearance = ApplyContainerAppearance; }
+        if (native is Native.ListBox list)
+        {
+            list.IsSelectionEnabled = this is ListBox;
+            list.CanSelect = list.IsSelectionEnabled;
+            list.ItemIsEnabled = IsItemEnabled;
+            list.ItemAppearance = ApplyContainerAppearance;
+        }
         else if (native is Native.ComboBox combo) { combo.ItemIsEnabled = IsItemEnabled; combo.ItemAppearance = ApplyContainerAppearance; }
     }
     void ApplyContainerAppearance(int index, global::ProjectZ.Shared.Drawing.UI.Primitives.RectangleElement row, global::ProjectZ.Shared.Drawing.UI.Primitives.TextElement text)
@@ -183,7 +189,12 @@ public class ItemsControl : Control
                 itemViews.Remove(view); LogicalChildren.Remove(view); view.Dispose();
             };
             NativeElement.GetType().GetProperty("Items")!.SetValue(NativeElement, displayedItems.Select(DisplayText).ToList());
-            if(NativeElement is Native.ListBox multiple && multiple.SelectionMode!=0) SetSelection(previousSelection.Where(displayedItems.Contains));
+            if (NativeElement is Native.ListBox multiple && multiple.SelectionMode != 0)
+            {
+                var retained = previousSelection.Where(displayedItems.Contains);
+                if (selectedIndex >= 0 && displayedItems.Contains(selectedItem)) retained = retained.Prepend(selectedItem);
+                SetSelection(retained);
+            }
             else SelectedIndex = selectedIndex < 0 ? -1 : displayedItems.IndexOf(selectedItem);
         }
         finally { refreshing = false; }

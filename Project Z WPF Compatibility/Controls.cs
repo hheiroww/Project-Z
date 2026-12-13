@@ -651,6 +651,12 @@ public class ListBox : ItemsControl
         int index = Items.IndexOf(item);
         if (index >= 0) ((Native.ListBox)NativeElement).ScrollIntoView(index);
     }
+    public void SelectAll()
+    {
+        Dispatcher.VerifyAccess();
+        ((Native.ListBox)NativeElement).SelectAll();
+    }
+    public void UnselectAll() => SelectedIndex = -1;
 }
 public class ComboBox : ItemsControl
 {

@@ -738,6 +738,9 @@ Namespace [Shared].Drawing.UI.Input
             End Get
         End Property
         Private ReadOnly selectedIndices As New HashSet(Of Integer)
+        Private selectionAnchor As Integer = -1
+        Private focusedIndex As Integer = -1
+        Public Property IsSelectionEnabled As Boolean = True
         ''' <summary>0 = single, 1 = multiple, 2 = extended selection.</summary>
         Public Property SelectionMode As Integer
         Public ReadOnly Property SelectedIndexes As Integer()
@@ -750,27 +753,118 @@ Namespace [Shared].Drawing.UI.Input
             Dim values = indexes.Distinct().ToArray()
             If values.Any(Function(index) index < 0 OrElse index >= _items.Count) Then Throw New ArgumentOutOfRangeException(NameOf(indexes))
             If SelectionMode = 0 AndAlso values.Length > 1 Then Throw New InvalidOperationException("Single selection permits one item.")
+            selectionAnchor = values.DefaultIfEmpty(-1).First()
+            If selectionAnchor >= 0 Then focusedIndex = selectionAnchor
+            ApplySelection(values, selectionAnchor)
+        End Sub
+
+        Private Sub ApplySelection(values As IEnumerable(Of Integer), primary As Integer)
+            If primary = _selectedIndex AndAlso selectedIndices.SetEquals(values) Then Return
             selectedIndices.Clear()
             selectedIndices.UnionWith(values)
-            _selectedIndex = values.DefaultIfEmpty(-1).First()
+            _selectedIndex = primary
             UpdateItemColors()
             RaiseEvent SelectionChanged(Me, _selectedIndex)
         End Sub
 
         Public Sub SelectIndex(index As Integer, control As Boolean, shift As Boolean)
-            If SelectionMode = 0 OrElse (SelectionMode = 2 AndAlso Not control AndAlso Not shift) Then
-                SelectedIndex = index
-            ElseIf SelectionMode = 2 AndAlso shift AndAlso _selectedIndex >= 0 Then
-                Dim anchor = _selectedIndex
-                Dim range = Enumerable.Range(Math.Min(anchor, index), Math.Abs(anchor - index) + 1)
-                SetSelection(If(control, selectedIndices.Concat(range), range).ToArray())
-                _selectedIndex = anchor
-            Else
+            If Not IsSelectionEnabled OrElse index < 0 OrElse index >= _items.Count Then Return
+            focusedIndex = index
+            If SelectionMode = 2 AndAlso shift Then
+                If selectionAnchor < 0 Then selectionAnchor = If(_selectedIndex >= 0, _selectedIndex, index)
+                Dim range = Enumerable.Range(Math.Min(selectionAnchor, index), Math.Abs(selectionAnchor - index) + 1)
+                Dim nextSelection = If(control, selectedIndices.Concat(range), range).Distinct().ToArray()
+                Dim primary = If(nextSelection.Contains(_selectedIndex), _selectedIndex, nextSelection(0))
+                ApplySelection(nextSelection, primary)
+            ElseIf SelectionMode = 1 OrElse (SelectionMode = 2 AndAlso control) Then
+                selectionAnchor = index
                 Dim nextSelection = New HashSet(Of Integer)(selectedIndices)
                 If Not nextSelection.Add(index) Then nextSelection.Remove(index)
-                SetSelection(nextSelection)
+                Dim primary = If(nextSelection.Contains(_selectedIndex), _selectedIndex, nextSelection.DefaultIfEmpty(-1).First())
+                ApplySelection(nextSelection, primary)
+            Else
+                SelectedIndex = If(SelectionMode = 0 AndAlso control AndAlso _selectedIndex = index, -1, index)
             End If
         End Sub
+
+        Public Sub SelectAll()
+            If SelectionMode = 0 Then Throw New NotSupportedException("SelectAll requires multiple selection.")
+            Dim indexes = Enumerable.Range(0, _items.Count)
+            ApplySelection(indexes, If(_selectedIndex >= 0, _selectedIndex, If(_items.Count > 0, 0, -1)))
+        End Sub
+
+        Protected Friend Overrides Function HandleNavigationKey(key As Keys, state As KeyboardState, keyPress As Boolean) As Boolean
+            If Not IsSelectionEnabled OrElse _items.Count = 0 Then Return False
+            Dim control = state.IsKeyDown(Keys.LeftControl) OrElse state.IsKeyDown(Keys.RightControl)
+            Dim shift = state.IsKeyDown(Keys.LeftShift) OrElse state.IsKeyDown(Keys.RightShift)
+            Dim alt = state.IsKeyDown(Keys.LeftAlt) OrElse state.IsKeyDown(Keys.RightAlt)
+            If alt Then Return False
+            If (key = Keys.A OrElse key = Keys.OemQuestion OrElse key = Keys.Divide) AndAlso
+                control AndAlso Not shift AndAlso Not state.IsKeyDown(Keys.LeftWindows) AndAlso
+                Not state.IsKeyDown(Keys.RightWindows) AndAlso SelectionMode = 2 Then
+                If Not keyPress Then SelectAll()
+                Return True
+            End If
+            Dim start = If(focusedIndex >= 0, focusedIndex, _selectedIndex)
+            If key = Keys.Space Then
+                If Not keyPress Then SelectIndex(Math.Max(0, start), control, shift)
+                Return True
+            End If
+
+            Dim index As Integer
+            Dim horizontal = ItemsOrientation = Orientation.Horizontal AndAlso Not WrapItems
+            Select Case key
+                Case Keys.Home : index = 0
+                Case Keys.End : index = _items.Count - 1
+                Case Keys.Up, Keys.Left
+                    If (key = Keys.Up AndAlso horizontal) OrElse (key = Keys.Left AndAlso Not (horizontal OrElse WrapItems)) Then Return False
+                    index = Math.Max(0, start - 1)
+                Case Keys.Down, Keys.Right
+                    If (key = Keys.Down AndAlso horizontal) OrElse (key = Keys.Right AndAlso Not (horizontal OrElse WrapItems)) Then Return False
+                    index = Math.Min(_items.Count - 1, start + 1)
+                Case Else
+                    Return False
+            End Select
+            If Not keyPress Then Return True
+            If ItemIsEnabled IsNot Nothing AndAlso Not ItemIsEnabled(index) Then Return True
+            focusedIndex = index
+            If SelectionMode = 0 OrElse (SelectionMode = 2 AndAlso (shift OrElse Not control)) Then SelectIndex(index, control, shift)
+            ScrollIntoView(index)
+            Return True
+        End Function
+
+        Friend Shared Sub SelectRowFromPointer(source As SceneElement)
+            Dim current = source
+            While current IsNot Nothing
+                If TypeOf current Is ItemSurface Then
+                    Dim row = DirectCast(current, ItemSurface)
+                    If row.List.IsSelectionEnabled Then
+                        Dim list = row.List
+                        If Not row.isEnabled Then Return
+                        Dim state = list.Scene.InputKeyboardState
+                        list.Scene.FocusElement(list)
+                        list.SelectIndex(row.Index, state.IsKeyDown(Keys.LeftControl) OrElse state.IsKeyDown(Keys.RightControl),
+                                         state.IsKeyDown(Keys.LeftShift) OrElse state.IsKeyDown(Keys.RightShift))
+                        Return
+                    End If
+                ElseIf current.CanSelect OrElse TypeOf current Is CheckBox OrElse TypeOf current Is RadioButton OrElse current.IsOverlay Then
+                    ' The template's own interactive control owns its click.
+                    Return
+                End If
+                current = current.Parent
+            End While
+        End Sub
+
+        Private NotInheritable Class ItemSurface
+            Inherits RectangleElement
+            Public Sub New(list As ListBox, index As Integer)
+                MyBase.New(list.Scene, newSpritebatch:=False)
+                Me.List = list
+                Me.Index = index
+            End Sub
+            Public ReadOnly List As ListBox
+            Public ReadOnly Index As Integer
+        End Class
         Private _itemHeight As Single = 24.0F
         Private _scrollOffset As Single = 0
         Private _selectionColor As Color = New Color(60, 100, 60)
@@ -812,11 +906,7 @@ Namespace [Shared].Drawing.UI.Input
             End Get
             Set(value As Integer)
                 If value >= -1 AndAlso value < _items.Count Then
-                    _selectedIndex = value
-                    selectedIndices.Clear()
-                    If value >= 0 Then selectedIndices.Add(value)
-                    UpdateItemColors()
-                    RaiseEvent SelectionChanged(Me, _selectedIndex)
+                    SetSelection(If(value < 0, Array.Empty(Of Integer)(), {value}))
                 End If
             End Set
         End Property
@@ -855,12 +945,13 @@ Namespace [Shared].Drawing.UI.Input
             BackgroundColor = New Color(35, 35, 35)
             Size = New Vector2(200, 150)
             Clip = True
+            CanSelect = True
             VirtualizationViewport = Me
             _verticalTrack = New RectangleElement(scene, newSpritebatch:=False) With {
-                .BackgroundColor = New Color(38, 55, 57), .zIndex = Integer.MaxValue - 1, .isVisible = False
+                .BackgroundColor = New Color(38, 55, 57), .zIndex = Integer.MaxValue - 1, .isVisible = False, .KeyboardFocusTarget = Me
             }
             _verticalThumb = New RectangleElement(scene, newSpritebatch:=False) With {
-                .BackgroundColor = New Color(126, 167, 172), .zIndex = Integer.MaxValue, .isVisible = False
+                .BackgroundColor = New Color(126, 167, 172), .zIndex = Integer.MaxValue, .isVisible = False, .KeyboardFocusTarget = Me
             }
             Children.Add(_verticalTrack)
             Children.Add(_verticalThumb)
@@ -955,7 +1046,7 @@ Namespace [Shared].Drawing.UI.Input
         Private Sub AppendItemVisual(index As Integer)
             deferredItemLayout += 1
             Try
-                Dim itemBg As New RectangleElement(Scene, newSpritebatch:=False) With {
+                Dim itemBg As New ItemSurface(Me, index) With {
                     .Position = New Vector2(0, index * _itemHeight),
                     .Size = New Vector2(Size.X, _itemHeight),
                     .BackgroundColor = If(selectedIndices.Contains(index), _selectionColor, Color.Transparent)
@@ -977,11 +1068,6 @@ Namespace [Shared].Drawing.UI.Input
                 _itemElements.Add(itemBg)
                 Children.Add(itemBg)
 
-                AddHandler itemBg.MouseLeftClick, Sub(p)
-                                                      If Not itemBg.isEnabled Then Return
-                                                      Dim keys = Microsoft.Xna.Framework.Input.Keyboard.GetState()
-                                                      SelectIndex(index, keys.IsKeyDown(Microsoft.Xna.Framework.Input.Keys.LeftControl) OrElse keys.IsKeyDown(Microsoft.Xna.Framework.Input.Keys.RightControl), keys.IsKeyDown(Microsoft.Xna.Framework.Input.Keys.LeftShift) OrElse keys.IsKeyDown(Microsoft.Xna.Framework.Input.Keys.RightShift))
-                                                  End Sub
             Finally
                 deferredItemLayout -= 1
             End Try

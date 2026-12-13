@@ -593,6 +593,7 @@ Namespace [Shared].Drawing.UI
         Protected Friend Sub OnMouseLeftClick(p As Point)
             If _importedPointerSuppressed Then Return
             RaiseEvent MouseLeftClick(p)
+            If Not IsDisposed Then Input.ListBox.SelectRowFromPointer(Me)
         End Sub
 
         Protected Friend Sub OnMouseRightClick(p As Point)

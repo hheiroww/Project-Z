@@ -194,11 +194,10 @@ public static class XamlLoader
                 native.SuppressVisual = true;
                 native.isMouseBypassEnabled = true;
             }
-            // A composed tab header is mounted inside the native button. Its
-            // decorative layout must allow that button to receive caption clicks,
-            // while interactive controls inside the same header keep their hits.
+            // Decorative layout in a composed caption must pass pointer hits to
+            // its button. Interactive descendants retain their own input.
             if (node.Name.LocalName is "Grid" or "StackPanel" or "DockPanel" or "WrapPanel" or "Canvas" or "UniformGrid" or "Border" &&
-                node.Ancestors().Any(ancestor => ancestor.Name.LocalName == "TabItem.Header") &&
+                node.Ancestors().Any(ancestor => ancestor.Name.LocalName is "TabItem.Header" or "Button") &&
                 node.Attribute("IsHitTestVisible") == null &&
                 !expressions.Any(property => property.Name == name && property.Property == "IsHitTestVisible") &&
                 !templateEvents.Any(handler => handler.Name == name && handler.Event.Contains("Mouse", StringComparison.Ordinal)))
