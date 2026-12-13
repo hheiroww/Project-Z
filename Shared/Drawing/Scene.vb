@@ -166,6 +166,11 @@ Namespace [Shared].Drawing
         Private Property BringToFrontQueue As New List(Of SceneElement)
         Private ReadOnly RenderOrderCache As New List(Of SceneElement)()
         Private RenderOrderDirty As Boolean = True
+        Private ReadOnly InactiveTabContents As New HashSet(Of SceneElement)(ReferenceEqualityComparer.Instance)
+        Private TabRenderOrderCache As New List(Of SceneElement)()
+        Private TabTickOrderCache As SceneElement() = Array.Empty(Of SceneElement)()
+        Private TabRenderOrderDirty As Boolean = True
+        Private TabTickOrderDirty As Boolean = True
         Protected Friend ReadOnly Property graphicsDevice As GraphicsDevice
             Get
                 Return CType(sender.Services.GetService(GetType(GraphicsDevice)), GraphicsDevice)
@@ -872,13 +877,54 @@ Namespace [Shared].Drawing
                 siblingOrder.Clear()
                 RenderOrderDirty = False
             End If
-            Return RenderOrderCache
+            If InactiveTabContents.Count = 0 Then Return RenderOrderCache
+            If TabRenderOrderDirty Then
+                Dim active As New List(Of SceneElement)(RenderOrderCache.Count)
+                For Each element In RenderOrderCache
+                    If Not IsInsideInactiveTabContent(element) Then active.Add(element)
+                Next
+                TabRenderOrderCache = active
+                TabRenderOrderDirty = False
+            End If
+            Return TabRenderOrderCache
         End Function
 
         Friend Sub InvalidateRenderOrder()
             RequestRender()
             RenderOrderDirty = True
+            TabRenderOrderDirty = True
+            TabTickOrderDirty = True
         End Sub
+
+        Friend Sub SetInactiveTabContent(root As SceneElement, inactive As Boolean)
+            If Not If(inactive, InactiveTabContents.Add(root), InactiveTabContents.Remove(root)) Then Return
+            TabRenderOrderDirty = True
+            TabTickOrderDirty = True
+            If InactiveTabContents.Count = 0 Then
+                TabRenderOrderCache = New List(Of SceneElement)()
+                TabTickOrderCache = Array.Empty(Of SceneElement)()
+            ElseIf inactive Then
+                If IsInsideInactiveTabContent(LastSelected) Then ClearFocus()
+                If IsInsideInactiveTabContent(pointerCapture) Then CapturePointer(Nothing)
+            End If
+        End Sub
+
+        Private Function IsInsideInactiveTabContent(element As SceneElement) As Boolean
+            While element IsNot Nothing
+                If InactiveTabContents.Contains(element) Then Return True
+                element = element.Parent
+            End While
+            Return False
+        End Function
+
+        Private Function GetTabTickElements() As IEnumerable(Of SceneElement)
+            If InactiveTabContents.Count = 0 Then Return I_Elements.Values
+            If TabTickOrderDirty Then
+                TabTickOrderCache = I_Elements.Values.Where(Function(element) Not IsInsideInactiveTabContent(element)).ToArray()
+                TabTickOrderDirty = False
+            End If
+            Return TabTickOrderCache
+        End Function
 
         ''' <summary>Diagnostics for importer/popup acceptance tests.</summary>
         Public Function GetRenderOrderIndex(element As SceneElement) As Integer
@@ -1352,7 +1398,7 @@ Namespace [Shared].Drawing
 
             ' Tick all elements (children are already in I_Elements via _Children_ChildAdded)
             Dim tickStarted = If(EnableFrameProfiling, Diagnostics.Stopwatch.GetTimestamp(), 0L)
-            For Each element In I_Elements.Values
+            For Each element In GetTabTickElements()
                 If Not element.IsDisposed Then element.Tick(gameTime)
             Next
             If tickStarted <> 0 Then _LastElementTickMilliseconds = Diagnostics.Stopwatch.GetElapsedTime(tickStarted).TotalMilliseconds
@@ -1434,6 +1480,9 @@ Namespace [Shared].Drawing
                     PendingRemovals.Clear()
                     BringToFrontQueue.Clear()
                     RenderOrderCache.Clear()
+                    InactiveTabContents.Clear()
+                    TabRenderOrderCache.Clear()
+                    TabTickOrderCache = Array.Empty(Of SceneElement)()
 
                     Cursor?.Dispose()
                     CursorBorder?.Dispose()

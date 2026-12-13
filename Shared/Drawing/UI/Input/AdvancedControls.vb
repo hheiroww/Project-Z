@@ -994,6 +994,30 @@ Namespace [Shared].Drawing.UI.Input
         Private _tabHeaders As New List(Of Button)
         Private _headersByTabIndex As Button() = Array.Empty(Of Button)()
         Private _contentArea As RectangleElement
+        Private ReadOnly _contentSlots As New Dictionary(Of SceneElement, TabContentSlot)(ReferenceEqualityComparer.Instance)
+        Private _selectedContentSlot As TabContentSlot
+
+        Private NotInheritable Class TabContentSlot
+            Inherits RectangleElement
+
+            Public Sub New(scene As Scene, content As SceneElement)
+                MyBase.New(scene)
+                BackgroundColor = Color.Transparent
+                Padding = New Thickness(0)
+                isMouseBypassEnabled = True
+                Children.Add(content)
+            End Sub
+
+            Protected Overrides Sub AlignChildren()
+                If Children.Count = 0 Then Return
+                Children(0).Position = Position
+                Children(0).Size = Size
+            End Sub
+
+            Public Overrides Function GetCopyText() As String
+                Return If(isVisible, MyBase.GetCopyText(), String.Empty)
+            End Function
+        End Class
 
         Public Event SelectionChanged(sender As TabControl, selectedIndex As Integer)
 
@@ -1037,6 +1061,7 @@ Namespace [Shared].Drawing.UI.Input
             If _selectedIndex < 0 OrElse _selectedIndex >= _tabs.Count OrElse Not _tabs(_selectedIndex).IsVisible Then
                 _selectedIndex = _tabs.FindIndex(Function(tab) tab.IsVisible)
             End If
+            PruneContentSlots()
             RebuildHeaders()
             MountSelectedContent()
             If previousIndex <> _selectedIndex OrElse previousContent IsNot SelectedContent() Then RaiseEvent SelectionChanged(Me, _selectedIndex)
@@ -1084,6 +1109,7 @@ Namespace [Shared].Drawing.UI.Input
                 If _selectedIndex >= _tabs.Count Then
                     _selectedIndex = _tabs.Count - 1
                 End If
+                PruneContentSlots()
                 RebuildHeaders()
                 MountSelectedContent()
             End If
@@ -1145,13 +1171,41 @@ Namespace [Shared].Drawing.UI.Input
 
         Private Sub MountSelectedContent()
             Dim content = SelectedContent()
-            If _contentArea.Children.Count = 1 AndAlso _contentArea.Children(0) Is content Then Return
-            If _contentArea.Children.Count > 0 Then _contentArea.Children.Clear()
-            If content IsNot Nothing Then
-                content.Position = _contentArea.Position
-                content.Size = _contentArea.Size
-                _contentArea.Children.Add(content)
+            Dim nextSlot As TabContentSlot = Nothing
+            If content IsNot Nothing AndAlso Not _contentSlots.TryGetValue(content, nextSlot) Then
+                nextSlot = New TabContentSlot(Scene, content)
+                _contentSlots.Add(content, nextSlot)
+                _contentArea.Children.Add(nextSlot)
             End If
+            If _selectedContentSlot Is nextSlot Then Return
+
+            Dim previousSlot = _selectedContentSlot
+            _selectedContentSlot = nextSlot
+            If previousSlot IsNot Nothing Then previousSlot.isVisible = False
+
+            If nextSlot IsNot Nothing Then
+                nextSlot.Position = _contentArea.Position
+                nextSlot.Size = _contentArea.Size
+                nextSlot.isVisible = True
+                Scene.SetInactiveTabContent(nextSlot, False)
+            End If
+            If previousSlot IsNot Nothing Then Scene.SetInactiveTabContent(previousSlot, True)
+        End Sub
+
+        Private Sub PruneContentSlots()
+            If _contentSlots.Count = 0 Then Return
+            Dim retained As New HashSet(Of SceneElement)(_tabs.Select(Function(tab) tab.Content), ReferenceEqualityComparer.Instance)
+            For Each entry In _contentSlots.ToArray()
+                If retained.Contains(entry.Key) Then Continue For
+                Dim slot = entry.Value
+                If _selectedContentSlot Is slot Then _selectedContentSlot = Nothing
+                Scene.SetInactiveTabContent(slot, False)
+                ' The caller's tab content may be reused in a different tab.
+                slot.Children.Remove(entry.Key)
+                _contentArea.Children.Remove(slot)
+                slot.Dispose()
+                _contentSlots.Remove(entry.Key)
+            Next
         End Sub
 
         Protected Overrides Sub AlignChildren()
@@ -1162,10 +1216,21 @@ Namespace [Shared].Drawing.UI.Input
             End If
             _contentArea.Position = New Vector2(Position.X, Position.Y + _tabHeaderHeight)
             _contentArea.Size = New Vector2(Size.X, Math.Max(0, Size.Y - _tabHeaderHeight))
-            For Each child In _contentArea.Children
-                child.Position = _contentArea.Position
-                child.Size = _contentArea.Size
-            Next
+            If _selectedContentSlot IsNot Nothing Then
+                _selectedContentSlot.Position = _contentArea.Position
+                _selectedContentSlot.Size = _contentArea.Size
+            End If
+        End Sub
+
+        Protected Overrides Sub Dispose(disposing As Boolean)
+            If disposing AndAlso Not IsDisposed Then
+                For Each slot In _contentSlots.Values
+                    Scene.SetInactiveTabContent(slot, False)
+                Next
+                _contentSlots.Clear()
+                _selectedContentSlot = Nothing
+            End If
+            MyBase.Dispose(disposing)
         End Sub
 
         Private Sub ArrangeUniformHeaders()
