@@ -13,13 +13,23 @@ namespace ProjectZ.WpfCompatibility;
 public sealed class NativeWindowSurface : IDisposable
 {
     readonly SurfaceGame game;
-    readonly IntPtr hwnd;
+    readonly IntPtr rendererHandle;
+    LayeredPresentationWindow? layeredWindow;
     bool disposed;
     public Scene Scene { get { VerifyAlive(); return game.SurfaceScene; } }
-    public IntPtr Handle { get { VerifyAlive(); return hwnd; } }
+    public IntPtr Handle { get { VerifyAlive(); return layeredWindow?.Handle ?? rendererHandle; } }
     public int FrameCount { get { VerifyAlive(); return game.FrameCount; } }
-    public bool IsClosed => disposed || game.Closed || !IsWindow(hwnd);
-    public string Title { get { VerifyAlive(); return game.Window.Title; } set { VerifyAlive(); game.Window.Title = value; } }
+    public bool IsClosed => disposed || game.Closed || !IsWindow(layeredWindow?.Handle ?? rendererHandle);
+    public string Title
+    {
+        get { VerifyAlive(); return game.Window.Title; }
+        set
+        {
+            VerifyAlive();
+            game.Window.Title = value;
+            if (layeredWindow != null) SetWindowText(layeredWindow.Handle, value);
+        }
+    }
     public NativeWindowSurface(string title, int width, int height) : this(title, width, height, deferPresentation: false) { }
     internal NativeWindowSurface(string title, int width, int height, bool deferPresentation)
     {
@@ -28,8 +38,9 @@ public sealed class NativeWindowSurface : IDisposable
         game = new(title + " " + Guid.NewGuid().ToString("N"), width, height, deferPresentation);
         try { game.RunOneFrame(); }
         catch { game.Dispose(); throw; }
-        hwnd = global::ProjectZ.Windows.Composition.WindowsComposition.ResolveHwnd(game);
-        if (!IsWindow(hwnd)) { game.Dispose(); throw new InvalidOperationException("The renderer did not create a native window."); }
+        rendererHandle = global::ProjectZ.Windows.Composition.WindowsComposition.ResolveHwnd(game);
+        if (!IsWindow(rendererHandle)) { game.Dispose(); throw new InvalidOperationException("The renderer did not create a native window."); }
+        if (deferPresentation) ShowWindow(rendererHandle, 0);
         game.Window.Title = title;
     }
     public void RenderFrame() { VerifyAlive(); game.RenderTick(true); }
@@ -37,9 +48,16 @@ public sealed class NativeWindowSurface : IDisposable
     internal void SetDesktopBackdrop(bool enabled, int captureFramesPerSecond)
     {
         VerifyAlive();
-        game.SetDesktopBackdrop(hwnd, enabled, captureFramesPerSecond);
+        game.SetDesktopBackdrop(Handle, enabled, captureFramesPerSecond);
     }
-    public void Resize(int width, int height) { VerifyAlive(); game.Resize(width, height); }
+    public void Resize(int width, int height)
+    {
+        VerifyAlive();
+        game.Resize(width, height);
+        if (layeredWindow == null || width <= 0 || height <= 0) return;
+        DesktopNative.SetWindowPos(layeredWindow.Handle, IntPtr.Zero, 0, 0, width, height, 0x0002 | 0x0004 | 0x0010);
+        ShowWindow(rendererHandle, 0);
+    }
     public void DispatchClick(int x, int y) { VerifyAlive(); game.DispatchClick(x, y); }
     public void DispatchRightClick(int x, int y) { VerifyAlive(); game.DispatchRightClick(x, y); }
     public void DispatchTextInput(string text) { VerifyAlive(); game.DispatchTextInput(text); }
@@ -60,18 +78,32 @@ public sealed class NativeWindowSurface : IDisposable
     public void SetVisible(bool visible)
     {
         VerifyAlive();
-        if (visible) game.StartWindowPresentation();
+        if (visible)
+        {
+            game.StartWindowPresentation();
+            if (layeredWindow != null) game.RenderTick(true);
+        }
         ShowWindow(Handle, visible ? 4 : 0);
     }
     internal void EnableLayeredPresentation(double opacity)
     {
         VerifyAlive();
-        const long layeredStyle = 0x00080000;
-        var style = DesktopNative.GetWindowLongPtr(hwnd, -20).ToInt64();
-        Marshal.SetLastPInvokeError(0);
-        if (SetWindowLongPtr(hwnd, -20, new IntPtr(style | layeredStyle)) == IntPtr.Zero && Marshal.GetLastPInvokeError() != 0)
-            throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
-        game.EnableLayeredPresentation(hwnd, opacity);
+        if (layeredWindow != null) return;
+        // The renderer's DXGI flip-model swap chain and UpdateLayeredWindow must
+        // target different HWNDs. Only this layered window appears on the desktop.
+        var owner = DesktopNative.GetWindowLongPtr(rendererHandle, -8);
+        layeredWindow = new LayeredPresentationWindow(game.Window.Title);
+        try
+        {
+            if (owner != IntPtr.Zero) SetOwner(owner);
+            game.EnableLayeredPresentation(layeredWindow.Handle, opacity);
+        }
+        catch
+        {
+            layeredWindow.Dispose();
+            layeredWindow = null;
+            throw;
+        }
     }
     internal void SetLayeredOpacity(double opacity) { VerifyAlive(); game.SetLayeredOpacity(opacity); }
     public Color[] CaptureFrame()
@@ -83,7 +115,22 @@ public sealed class NativeWindowSurface : IDisposable
     public void Dispose()
     {
         if (disposed) return; Threading.Dispatcher.CurrentDispatcher.VerifyAccess();
-        disposed = true; game.Dispose();
+        disposed = true;
+        try { game.Dispose(); }
+        finally { layeredWindow?.Dispose(); }
+    }
+    sealed class LayeredPresentationWindow : System.Windows.Forms.NativeWindow, IDisposable
+    {
+        public LayeredPresentationWindow(string title) => CreateHandle(new()
+        {
+            Caption = title,
+            Style = unchecked((int)0x80000000), // WS_POPUP
+            ExStyle = 0x00080000, // WS_EX_LAYERED
+            Width = 1,
+            Height = 1
+        });
+
+        public void Dispose() => DestroyHandle();
     }
     sealed class SurfaceScene(SceneManager manager) : Scene(manager);
     sealed class SurfaceGame : Game
@@ -143,6 +190,7 @@ public sealed class NativeWindowSurface : IDisposable
         {
             layeredHandle = handle;
             layeredFrame = new LayeredWindowFrame();
+            manager.NativeInputWindow = handle;
             SurfaceScene.BackgroundColor = Color.Transparent;
             SetLayeredOpacity(opacity);
         }
@@ -179,7 +227,12 @@ public sealed class NativeWindowSurface : IDisposable
             }
             manager.AddScene("window", SurfaceScene); manager.ActiveScene = SurfaceScene;
         }
-        protected override void Update(GameTime time) { manager.Tick(time); base.Update(time); }
+        protected override void Update(GameTime time)
+        {
+            if (!windowPresentationStarted) return;
+            manager.Tick(time);
+            base.Update(time);
+        }
         public void SetDesktopBackdrop(IntPtr window, bool enabled, int captureFramesPerSecond)
         {
             var backdrop = manager.DesktopBackdrop;
@@ -271,5 +324,6 @@ public sealed class NativeWindowSurface : IDisposable
     }
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr handle);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr handle, int command);
+    [DllImport("user32.dll", EntryPoint = "SetWindowTextW", CharSet = CharSet.Unicode)] static extern bool SetWindowText(IntPtr handle, string text);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)] static extern IntPtr SetWindowLongPtr(IntPtr handle, int index, IntPtr value);
 }

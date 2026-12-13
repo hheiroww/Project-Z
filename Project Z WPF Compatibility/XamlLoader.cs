@@ -339,7 +339,12 @@ public static class XamlLoader
         parser.AttachImportedLayout();
         foreach (var (node, wrapper) in wrappers)
         {
+            bool attachConstructedChildren = customControls.ContainsKey(wrapper.Name) && wrapper.ImportedLayoutParser == null;
             wrapper.ImportedLayoutParser ??= parser;
+            if (attachConstructedChildren)
+                foreach (var child in wrapper.LogicalChildren)
+                    if (!wrappers.Values.Contains(child))
+                        wrapper.AttachLayoutChild(child);
             foreach (var property in new[] { "Grid.Row", "Grid.Column", "Grid.RowSpan", "Grid.ColumnSpan" })
             {
                 if ((string?)node.Attribute(property) is not { } text) continue;

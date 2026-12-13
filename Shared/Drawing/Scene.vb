@@ -459,7 +459,7 @@ Namespace [Shared].Drawing
         Protected Friend Sub KeyPress(Key As Keys, KeyboardState As KeyboardState)
             CurrentKeyboardState = KeyboardState
             If Key = Keys.Tab Then Return
-            If CanFocus(LastSelected) AndAlso LastSelected.HandleNavigationKey(Key, KeyboardState, True) Then Return
+            If HandleFocusedNavigationKey(Key, KeyboardState, True) Then Return
             RaiseEvent OnKeyPress(Key, KeyboardState)
             If LastSelected IsNot Nothing AndAlso LastSelected.isEnabled Then
                 If LastSelected.CanSelect AndAlso LastSelected.isSelected Then
@@ -474,7 +474,7 @@ Namespace [Shared].Drawing
             RequestRender()
             CurrentKeyboardState = KeyboardState
             If LastSelected IsNot Nothing AndAlso LastSelected.FilterImportedInput("KeyDown", Key) Then Return
-            If CanFocus(LastSelected) AndAlso LastSelected.HandleNavigationKey(Key, KeyboardState, False) Then Return
+            If HandleFocusedNavigationKey(Key, KeyboardState, False) Then Return
             If Key = Keys.Tab Then
                 MoveFocus(KeyboardState.IsKeyDown(Keys.LeftShift) OrElse KeyboardState.IsKeyDown(Keys.RightShift))
                 Return
@@ -513,6 +513,25 @@ Namespace [Shared].Drawing
             End If
             ProjectionHosts.ForEach(Sub(s) s.TargetScene.KeyDown(Key, KeyboardState))
         End Sub
+
+        Private Function HandleFocusedNavigationKey(key As Keys, state As KeyboardState, keyPress As Boolean) As Boolean
+            Dim focused = LastSelected
+            If Not CanFocus(focused) Then Return False
+            If focused.HandleNavigationKey(key, state, keyPress) Then Return True
+            If key <> Keys.A OrElse Not (state.IsKeyDown(Keys.LeftControl) OrElse state.IsKeyDown(Keys.RightControl)) Then Return False
+
+            ' Text editors own Ctrl+A. Other descendants can defer to their nearest selectable list.
+            Dim current = focused
+            While current IsNot Nothing
+                If TypeOf current Is UI.Input.Textbox OrElse current.IsOverlay Then Return False
+                Dim list = TryCast(current, UI.Input.ListBox)
+                If list IsNot Nothing AndAlso list.IsSelectionEnabled Then
+                    Return list IsNot focused AndAlso CanFocus(list) AndAlso list.HandleNavigationKey(key, state, keyPress)
+                End If
+                current = current.Parent
+            End While
+            Return False
+        End Function
 
         Protected Friend Sub KeyUp(Key As Keys, KeyboardState As KeyboardState)
             CurrentKeyboardState = KeyboardState

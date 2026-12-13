@@ -180,14 +180,15 @@ namespace ProjectZ.WpfCompatibility
         {
             Application.Current.ConstructionScene=previousConstructionScene;
             Visibility=Visibility.Visible; if(surface==null) return;
-            if (messageSource == null) { messageSource = Interop.HwndSource.FromHwnd(NativeHandle); messageSource?.AddHook(WindowMessage); }
             if (allowsTransparency)
             {
                 layeredOpacity = base.Opacity;
                 // Window opacity applies once to the completed surface, including overlapping content.
                 NativeElement.Opacity = 1;
                 surface.EnableLayeredPresentation(layeredOpacity);
+                if (topmost) DesktopNative.SetWindowPos(NativeHandle, new IntPtr(-1), 0, 0, 0, 0, 3 | 16);
             }
+            if (messageSource == null) { messageSource = Interop.HwndSource.FromHwnd(NativeHandle); messageSource?.AddHook(WindowMessage); }
             ApplyStyles(); ResizeSurface();
             if(WindowStartupLocation!=WindowStartupLocation.Manual)
             {
