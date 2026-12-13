@@ -5,6 +5,7 @@ using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input.Touch;
 using ProjectZ.Shared.Content;
 using ProjectZ.Shared.Drawing;
+using ProjectZ.Windows.Composition;
 
 namespace ProjectZ.WpfCompatibility;
 
@@ -19,11 +20,12 @@ public sealed class NativeWindowSurface : IDisposable
     public int FrameCount { get { VerifyAlive(); return game.FrameCount; } }
     public bool IsClosed => disposed || game.Closed || !IsWindow(hwnd);
     public string Title { get { VerifyAlive(); return game.Window.Title; } set { VerifyAlive(); game.Window.Title = value; } }
-    public NativeWindowSurface(string title, int width, int height)
+    public NativeWindowSurface(string title, int width, int height) : this(title, width, height, deferPresentation: false) { }
+    internal NativeWindowSurface(string title, int width, int height, bool deferPresentation)
     {
         if (width <= 0 || height <= 0) throw new ArgumentOutOfRangeException(nameof(width));
         Threading.Dispatcher.CurrentDispatcher.VerifyAccess();
-        game = new(title + " " + Guid.NewGuid().ToString("N"), width, height);
+        game = new(title + " " + Guid.NewGuid().ToString("N"), width, height, deferPresentation);
         try { game.RunOneFrame(); }
         catch { game.Dispose(); throw; }
         hwnd = global::ProjectZ.Windows.Composition.WindowsComposition.ResolveHwnd(game);
@@ -55,7 +57,23 @@ public sealed class NativeWindowSurface : IDisposable
         if (SetWindowLongPtr(Handle, -8, handle) == IntPtr.Zero && Marshal.GetLastWin32Error() != 0)
             throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
     }
-    public void SetVisible(bool visible) { VerifyAlive(); ShowWindow(Handle, visible ? 4 : 0); }
+    public void SetVisible(bool visible)
+    {
+        VerifyAlive();
+        if (visible) game.StartWindowPresentation();
+        ShowWindow(Handle, visible ? 4 : 0);
+    }
+    internal void EnableLayeredPresentation(double opacity)
+    {
+        VerifyAlive();
+        const long layeredStyle = 0x00080000;
+        var style = DesktopNative.GetWindowLongPtr(hwnd, -20).ToInt64();
+        Marshal.SetLastPInvokeError(0);
+        if (SetWindowLongPtr(hwnd, -20, new IntPtr(style | layeredStyle)) == IntPtr.Zero && Marshal.GetLastPInvokeError() != 0)
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
+        game.EnableLayeredPresentation(hwnd, opacity);
+    }
+    internal void SetLayeredOpacity(double opacity) { VerifyAlive(); game.SetLayeredOpacity(opacity); }
     public Color[] CaptureFrame()
     {
         VerifyAlive(); return game.CaptureFrame();
@@ -75,6 +93,11 @@ public sealed class NativeWindowSurface : IDisposable
         SceneManager manager = null!;
         SpriteBatch presentation = null!;
         RenderTarget2D? frame;
+        LayeredWindowFrame? layeredFrame;
+        Color[]? layeredPixels;
+        IntPtr layeredHandle;
+        byte layeredOpacity = byte.MaxValue;
+        bool windowPresentationStarted;
         readonly string? profilePath = Environment.GetEnvironmentVariable("PROJECTZ_FRAME_PROFILE");
         readonly System.Diagnostics.Stopwatch profileClock = System.Diagnostics.Stopwatch.StartNew();
         double frameMilliseconds;
@@ -89,9 +112,10 @@ public sealed class NativeWindowSurface : IDisposable
         public Scene SurfaceScene { get; private set; } = null!;
         public int FrameCount { get; private set; }
         public bool Closed { get; private set; }
-        public SurfaceGame(string title, int width, int height)
+        public SurfaceGame(string title, int width, int height, bool deferPresentation)
         {
             Exiting += (_, _) => Closed = true;
+            windowPresentationStarted = !deferPresentation;
             // The application host owns pacing. Each child game must not wait
             // for its own fixed clock or vertical retrace on the shared UI thread.
             IsFixedTimeStep = false;
@@ -114,6 +138,26 @@ public sealed class NativeWindowSurface : IDisposable
             if (graphics.PreferredBackBufferWidth == width && graphics.PreferredBackBufferHeight == height) return;
             graphics.PreferredBackBufferWidth = width; graphics.PreferredBackBufferHeight = height; graphics.ApplyChanges();
             SurfaceScene?.RequestRender();
+        }
+        public void EnableLayeredPresentation(IntPtr handle, double opacity)
+        {
+            layeredHandle = handle;
+            layeredFrame = new LayeredWindowFrame();
+            SurfaceScene.BackgroundColor = Color.Transparent;
+            SetLayeredOpacity(opacity);
+        }
+        public void SetLayeredOpacity(double opacity)
+        {
+            var next = (byte)Math.Round(Math.Clamp(opacity, 0, 1) * byte.MaxValue);
+            if (layeredOpacity == next) return;
+            layeredOpacity = next;
+            layeredFrame?.SetOpacity(layeredHandle, next);
+        }
+        public void StartWindowPresentation()
+        {
+            if (windowPresentationStarted) return;
+            windowPresentationStarted = true;
+            SurfaceScene.RequestRender();
         }
         protected override void LoadContent()
         {
@@ -173,7 +217,12 @@ public sealed class NativeWindowSurface : IDisposable
             var size = GraphicsDevice.PresentationParameters;
             if (frame == null || frame.Width != size.BackBufferWidth || frame.Height != size.BackBufferHeight) { frame?.Dispose(); frame = new(GraphicsDevice, size.BackBufferWidth, size.BackBufferHeight, false, SurfaceFormat.Color, DepthFormat.None, 0, RenderTargetUsage.PreserveContents); }
             GraphicsDevice.SetRenderTarget(frame); SurfaceScene.Draw(time); GraphicsDevice.SetRenderTarget(null);
-            presentation.Begin(SpriteSortMode.Immediate, BlendState.Opaque); presentation.Draw(frame, new Rectangle(0, 0, frame.Width, frame.Height), Color.White); presentation.End();
+            if (windowPresentationStarted && layeredFrame == null)
+            {
+                presentation.Begin(SpriteSortMode.Immediate, BlendState.Opaque);
+                presentation.Draw(frame, new Rectangle(0, 0, frame.Width, frame.Height), Color.White);
+                presentation.End();
+            }
             FrameCount++; base.Draw(time);
             // Draw can consume another capture or otherwise invalidate the scene.
             // Acknowledge only the revision this presentation started with.
@@ -181,6 +230,18 @@ public sealed class NativeWindowSurface : IDisposable
             renderedBackdropRevision = backdropRevision;
             nextIdleFrame = System.Diagnostics.Stopwatch.GetTimestamp() + System.Diagnostics.Stopwatch.Frequency / 4;
             if (started != 0) lastDrawMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        }
+        protected override void EndDraw()
+        {
+            // A DXGI flip-model present would take over this HWND. Initialize the device
+            // off-screen until the Window selects ordinary or per-pixel-alpha presentation.
+            if (!windowPresentationStarted) return;
+            if (layeredFrame == null) { base.EndDraw(); return; }
+            if (frame == null) return;
+            int pixelCount = frame.Width * frame.Height;
+            if (layeredPixels?.Length != pixelCount) layeredPixels = new Color[pixelCount];
+            frame.GetData(layeredPixels);
+            layeredFrame.Present(layeredHandle, layeredPixels, frame.Width, frame.Height, layeredOpacity);
         }
         public void RenderTick(bool force)
         {
@@ -206,7 +267,7 @@ public sealed class NativeWindowSurface : IDisposable
         public void DispatchRightClick(int x, int y) { var previous = manager.UseExternalInput; manager.UseExternalInput = true; var viewport = GraphicsDevice.PresentationParameters; try { manager.InjectMouseRightDown(x, y, viewport.BackBufferWidth, viewport.BackBufferHeight); manager.InjectMouseRightUp(x, y, viewport.BackBufferWidth, viewport.BackBufferHeight); } finally { manager.UseExternalInput = previous; } }
         public void DispatchTextInput(string text) { var previous = manager.UseExternalInput; manager.UseExternalInput = true; try { manager.InjectTextInput(text); } finally { manager.UseExternalInput = previous; } }
         public void DispatchKey(Microsoft.Xna.Framework.Input.Keys key) { var previous = manager.UseExternalInput; manager.UseExternalInput = true; try { manager.InjectKeyDown(key); manager.InjectKeyUp(key); } finally { manager.UseExternalInput = previous; } }
-        protected override void Dispose(bool disposing) { if (disposing) { manager?.Dispose(); frame?.Dispose(); presentation?.Dispose(); } base.Dispose(disposing); }
+        protected override void Dispose(bool disposing) { if (disposing) { manager?.Dispose(); frame?.Dispose(); presentation?.Dispose(); layeredFrame?.Dispose(); } base.Dispose(disposing); }
     }
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr handle);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr handle, int command);

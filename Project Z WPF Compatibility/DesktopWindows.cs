@@ -95,7 +95,7 @@ namespace ProjectZ.WpfCompatibility
         static Root CreateRoot()
         {
             var app=Application.Current; var previous=app.ConstructionScene;
-            var surface=app.UseNativeWindows ? new NativeWindowSurface("Project-Z",app.StartupOptions.Width,app.StartupOptions.Height) : null;
+            var surface=app.UseNativeWindows ? new NativeWindowSurface("Project-Z",app.StartupOptions.Width,app.StartupOptions.Height, deferPresentation: true) : null;
             var scene=surface?.Scene ?? app.ControlScene;
             app.ConstructionScene=scene;
             return new(new Native.Border(scene) { BackgroundColor=Microsoft.Xna.Framework.Color.Transparent, BorderThickness=0 },surface,previous);
@@ -138,7 +138,29 @@ namespace ProjectZ.WpfCompatibility
         public bool ShowInTaskbar { get => taskbar; set { taskbar=value; ApplyStyles(); } }
         public bool Topmost { get => topmost; set { topmost=value; if(NativeHandle!=IntPtr.Zero) DesktopNative.SetWindowPos(NativeHandle,value?new IntPtr(-1):new IntPtr(-2),0,0,0,0,3|16); } }
         public bool ShowActivated { get; set; }=true;
-        public bool AllowsTransparency { get; set; }
+        bool allowsTransparency;
+        double layeredOpacity = 1;
+        public bool AllowsTransparency
+        {
+            get => allowsTransparency;
+            set
+            {
+                if (value == allowsTransparency) return;
+                if (shown) throw new InvalidOperationException("AllowsTransparency must be set before the window is shown.");
+                allowsTransparency = value;
+            }
+        }
+        public override double Opacity
+        {
+            get => shown && allowsTransparency && surface != null ? layeredOpacity : base.Opacity;
+            set
+            {
+                if (!shown || !allowsTransparency || surface == null) { base.Opacity = value; return; }
+                layeredOpacity = Math.Clamp(value, 0, 1);
+                surface.SetLayeredOpacity(layeredOpacity);
+                Changed(nameof(Opacity));
+            }
+        }
         public SizeToContent SizeToContent { get; set; }
         public Media.ImageSource? Icon { get; set; }
         Window? owner;
@@ -159,6 +181,13 @@ namespace ProjectZ.WpfCompatibility
             Application.Current.ConstructionScene=previousConstructionScene;
             Visibility=Visibility.Visible; if(surface==null) return;
             if (messageSource == null) { messageSource = Interop.HwndSource.FromHwnd(NativeHandle); messageSource?.AddHook(WindowMessage); }
+            if (allowsTransparency)
+            {
+                layeredOpacity = base.Opacity;
+                // Window opacity applies once to the completed surface, including overlapping content.
+                NativeElement.Opacity = 1;
+                surface.EnableLayeredPresentation(layeredOpacity);
+            }
             ApplyStyles(); ResizeSurface();
             if(WindowStartupLocation!=WindowStartupLocation.Manual)
             {

@@ -338,7 +338,7 @@ public partial class UIElement : DependencyObject, IInputElement, IDisposable
     public bool IsHitTestVisible { get => !NativeElement.isMouseBypassEnabled; set { NativeElement.isMouseBypassEnabled = !value;Changed(nameof(IsHitTestVisible)); } }
     Visibility visibility;
     public Visibility Visibility { get => visibility; set { visibility = value; NativeElement.isVisible = value == Visibility.Visible; Changed(nameof(Visibility)); SyncMarkup(nameof(Visibility), value); } }
-    public double Opacity { get => NativeElement.Opacity; set { NativeElement.Opacity = (float)value; Changed(nameof(Opacity)); } }
+    public virtual double Opacity { get => NativeElement.Opacity; set { NativeElement.Opacity = (float)value; Changed(nameof(Opacity)); } }
     public bool Focus() { if (!Focusable || !IsEnabled || !IsVisible) return false; (NativeElement.OwnerScene ?? Application.Current.ControlScene).FocusElement(NativeElement); return NativeElement.isSelected; }
     protected virtual void SyncMarkup(string property, object? value) { }
     public virtual void Dispose()
