@@ -123,7 +123,14 @@ namespace ProjectZ.WpfCompatibility
         public new double Width { get => base.Width; set { base.Width=value; if(shown) ResizeSurface(); } }
         public new double Height { get => base.Height; set { base.Height=value; if(shown) ResizeSurface(); } }
         public Rect RestoreBounds { get; private set; }
-        public WindowStartupLocation WindowStartupLocation { get; set; }
+        WindowStartupLocation? startupLocation;
+        public WindowStartupLocation WindowStartupLocation
+        {
+            get => ResolveStartupLocation(startupLocation, left, top);
+            set => startupLocation = value;
+        }
+        static WindowStartupLocation ResolveStartupLocation(WindowStartupLocation? requested, double x, double y) =>
+            requested ?? (double.IsNaN(x) && double.IsNaN(y) ? WindowStartupLocation.CenterScreen : WindowStartupLocation.Manual);
         WindowState state;
         public WindowState WindowState
         {
@@ -190,15 +197,47 @@ namespace ProjectZ.WpfCompatibility
             }
             if (messageSource == null) { messageSource = Interop.HwndSource.FromHwnd(NativeHandle); messageSource?.AddHook(WindowMessage); }
             ApplyStyles(); ResizeSurface();
-            if(WindowStartupLocation!=WindowStartupLocation.Manual)
-            {
-                var area=WindowStartupLocation==WindowStartupLocation.CenterOwner && Owner!=null ? Owner.ReadBounds() : SystemParameters.WorkArea;
-                left=area.Left+(area.Width-Width)/2; top=area.Top+(area.Height-Height)/2;
-            }
-            Place(); surface.SetVisible(true);
+            PlaceAtStartup(); surface.SetVisible(true);
             DesktopNative.ShowWindow(NativeHandle,state==WindowState.Minimized?6:state==WindowState.Maximized?3:ShowActivated?5:4);
             SourceInitialized?.Invoke(this,EventArgs.Empty);
             if(ShowActivated) Activate();
+        }
+        // The first Show runs after styles and buffer sizing. GetWindowRect and
+        // the monitor work area share a coordinate space, including at mixed DPI.
+        void PlaceAtStartup()
+        {
+            if (WindowStartupLocation == WindowStartupLocation.Manual) { Place(); return; }
+            IntPtr hwnd = NativeHandle;
+            IntPtr ownerHandle = DesktopNative.GetWindowLongPtr(hwnd, -8);
+            IntPtr monitor = ownerHandle != IntPtr.Zero ? DesktopNative.MonitorFromWindow(ownerHandle, 2) :
+                DesktopNative.GetCursorPos(out var cursor) ? DesktopNative.MonitorFromPoint(cursor, 2) : DesktopNative.MonitorFromWindow(hwnd, 2);
+            Rect work = DesktopNative.GetMonitorInfo(monitor, out var info)
+                ? new(info.Work.Left, info.Work.Top, info.Work.Right - info.Work.Left, info.Work.Bottom - info.Work.Top)
+                : SystemParameters.WorkArea;
+            Rect anchor = work;
+            if (WindowStartupLocation == WindowStartupLocation.CenterOwner && ownerHandle != IntPtr.Zero &&
+                !DesktopNative.IsIconic(ownerHandle) && DesktopNative.GetWindowRect(ownerHandle, out var bounds))
+                anchor = new(bounds.Left, bounds.Top, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top);
+
+            var size = ReadBounds();
+            Move(size);
+            // Moving the hidden HWND onto another display can update the
+            // non-client frame. Recenter once using its actual new dimensions.
+            var moved = ReadBounds();
+            if (moved.Width != size.Width || moved.Height != size.Height) Move(moved);
+
+            void Move(Rect window)
+            {
+                var position = CenterInWorkArea(window, anchor, work);
+                DesktopNative.SetWindowPos(hwnd, IntPtr.Zero, (int)position.X, (int)position.Y, 0, 0, 1 | 4 | 16);
+            }
+        }
+        static Point CenterInWorkArea(Rect window, Rect anchor, Rect work)
+        {
+            static double Center(double origin, double span, double size, double start, double end)
+                => Math.Clamp(Math.Floor(origin + (span - size) / 2), start, Math.Max(start, end - size));
+            return new(Center(anchor.Left, anchor.Width, window.Width, work.Left, work.Right),
+                       Center(anchor.Top, anchor.Height, window.Height, work.Top, work.Bottom));
         }
         void ResizeSurface() { if(surface!=null) surface.Resize((int)Math.Clamp(Width,1,16384),(int)Math.Clamp(Height,1,16384)); }
         Rect ReadBounds() { if(NativeHandle!=IntPtr.Zero && DesktopNative.GetWindowRect(NativeHandle,out var r)) return new(r.Left,r.Top,r.Right-r.Left,r.Bottom-r.Top); return new(double.IsNaN(left)?0:left,double.IsNaN(top)?0:top,Width,Height); }
@@ -286,6 +325,8 @@ namespace ProjectZ.WpfCompatibility
         [StructLayout(LayoutKind.Sequential)] internal struct NativePoint { public int X,Y; }
         [StructLayout(LayoutKind.Sequential)] internal struct MinMaxInfo { public NativePoint Reserved,MaxSize,MaxPosition,MinTrack,MaxTrack; }
         [StructLayout(LayoutKind.Sequential)] internal struct MonitorInfo { public int Size; public Bounds Monitor,Work; public uint Flags; }
+        [DllImport("user32.dll")] internal static extern bool GetCursorPos(out NativePoint point);
+        [DllImport("user32.dll")] internal static extern IntPtr MonitorFromPoint(NativePoint point, uint flags);
         [DllImport("user32.dll")] internal static extern IntPtr MonitorFromWindow(IntPtr window,uint flags);
         [DllImport("user32.dll",EntryPoint="GetMonitorInfoW")] static extern bool ReadMonitorInfo(IntPtr monitor,ref MonitorInfo info);
         internal static bool GetMonitorInfo(IntPtr monitor,out MonitorInfo info) { info=new() { Size=Marshal.SizeOf<MonitorInfo>() }; return ReadMonitorInfo(monitor,ref info); }

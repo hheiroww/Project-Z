@@ -8,6 +8,8 @@ internal static class Program
 {
     [STAThread] static void Main(string[] args)
     {
+        CheckWindowPlacement();
+        if (args is ["--placement-only"]) return;
         if (args is ["--imported-paths-only"])
         {
             ImportedPathChecks.Run();
@@ -136,6 +138,27 @@ internal static class Program
             Require(Enumerable.Range(80, 12).Any(y => Enumerable.Range(112, 12).Any(x => pixels[y * width + x] == Color.White)),
                 "the scene cursor paints above clipped rows");
         }
+    }
+    static void CheckWindowPlacement()
+    {
+        // Keep these deterministic for CI machines without a second monitor.
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+        var resolve = typeof(Window).GetMethod("ResolveStartupLocation", flags)!
+            .CreateDelegate<Func<WindowStartupLocation?, double, double, WindowStartupLocation>>();
+        var position = typeof(Window).GetMethod("CenterInWorkArea", flags)!
+            .CreateDelegate<Func<Rect, Rect, Rect, ProjectZ.WpfCompatibility.Point>>();
+        Require(resolve(null, double.NaN, double.NaN) == WindowStartupLocation.CenterScreen, "unpositioned windows center by default");
+        Require(resolve(null, -1600, 100) == WindowStartupLocation.Manual &&
+                resolve(null, 0, double.NaN) == WindowStartupLocation.Manual &&
+                resolve(null, double.NaN, 0) == WindowStartupLocation.Manual, "explicit and partial placements are preserved");
+        Require(resolve(WindowStartupLocation.Manual, double.NaN, double.NaN) == WindowStartupLocation.Manual &&
+                resolve(WindowStartupLocation.CenterOwner, 5, 5) == WindowStartupLocation.CenterOwner, "explicit startup modes take precedence");
+        var work = new Rect(-1920, 40, 1920, 1040);
+        Require(position(new(0, 0, 640, 480), work, work) == new ProjectZ.WpfCompatibility.Point(-1280, 320), "secondary work area excludes the taskbar");
+        Require(position(new(0, 0, 960, 720), work, work) == new ProjectZ.WpfCompatibility.Point(-1440, 200), "recenter using the measured frame after a DPI change");
+        Require(position(new(0, 0, 320, 200), new(-940, 330, 600, 400), work) == new ProjectZ.WpfCompatibility.Point(-800, 430), "dialog centers over owner");
+        Require(position(new(0, 0, 320, 200), new(-50, 990, 100, 100), work) == new ProjectZ.WpfCompatibility.Point(-320, 880), "edge dialogs remain accessible");
+        Require(position(new(0, 0, 2000, 1200), work, work) == new ProjectZ.WpfCompatibility.Point(-1920, 40), "oversize window keeps its title bar on screen");
     }
     static void Require(bool value, string message) { if (!value) throw new InvalidOperationException(message); Console.WriteLine("PASS " + message); }
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr handle);
