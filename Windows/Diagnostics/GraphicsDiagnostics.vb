@@ -11,8 +11,12 @@ Public NotInheritable Class GraphicsDiagnostics
         If device Is Nothing Then Return
         devices.GetValue(device, Function(key)
                                     Try
+                                        Dim adapterName = key.Adapter.Description
+#If Not PROJECTZ_OPENGL Then
+                                        If String.IsNullOrWhiteSpace(adapterName) Then adapterName = key.Adapter.DeviceName
+#End If
                                         ApplicationDiagnostics.Log("Graphics backend=" & Global.ProjectZ.Shared.Drawing.GraphicsBackendInfo.Current.ToString() &
-                                            "; adapter=" & If(String.IsNullOrWhiteSpace(key.Adapter.Description), key.Adapter.DeviceName, key.Adapter.Description) & "; profile=" & key.GraphicsProfile.ToString())
+                                            "; adapter=" & adapterName & "; profile=" & key.GraphicsProfile.ToString())
                                         Using currentProcess = Global.System.Diagnostics.Process.GetCurrentProcess()
                                             For Each loaded As ProcessModule In currentProcess.Modules
                                                 If String.Equals(loaded.ModuleName, "mgruntime.dll", StringComparison.OrdinalIgnoreCase) Then
