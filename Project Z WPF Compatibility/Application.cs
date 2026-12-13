@@ -14,7 +14,7 @@ public class Application : IDisposable
     public Scene Scene { get; }
     public ApplicationStartupOptions StartupOptions { get; internal set; } = new();
     internal Scene? ConstructionScene;
-    internal Scene ControlScene => ConstructionScene ?? Scene;
+    internal Scene ControlScene => ConstructionScene ?? MainWindow?.NativeElement.OwnerScene ?? Scene;
     internal IDisposable ConstructIn(Scene scene)
     {
         var previous=ConstructionScene;ConstructionScene=scene;return new ConstructionScope(()=>ConstructionScene=previous);

@@ -11,6 +11,8 @@ Namespace [Shared].Drawing.Designer
     Friend NotInheritable Class LegacyWindowLayout
         Private ReadOnly scene As Scene
         Private ReadOnly nodes As Dictionary(Of SceneElement, XmlElement)
+        Private ReadOnly customMeasures As New Dictionary(Of SceneElement, Func(Of Single, Vector2))
+        Private ReadOnly runtimeElements As New HashSet(Of SceneElement)
         Private revision As Integer
         Public Sub New(scene As Scene, map As Dictionary(Of XmlElement, SceneElement))
             Me.scene = scene
@@ -23,7 +25,10 @@ Namespace [Shared].Drawing.Designer
         Public Sub Attach()
             For Each pair In nodes
                 Dim item = pair.Key, xml = pair.Value
-                If xml.HasAttribute("Type", "urn:projectz:import") AndAlso item.ImportedMeasure IsNot Nothing Then Continue For
+                If xml.HasAttribute("Type", "urn:projectz:import") AndAlso item.ImportedMeasure IsNot Nothing Then
+                    customMeasures.Add(item, item.ImportedMeasure)
+                    Continue For
+                End If
                 item.ImportedMeasure = Function(width) Measure(item, width)
                 AddHandler item.VisibilityChanged, Sub() revision += 1
                 If TypeOf item Is ListBox Then
@@ -49,29 +54,48 @@ Namespace [Shared].Drawing.Designer
                     Dim wrap = DirectCast(item, WrapPanel)
                     wrap.HorizontalSpacing = 0 : wrap.VerticalSpacing = 0
                 End If
-                If {"Window", "UserControl", "ContentControl", "Border", "Grid", "DockPanel", "StackPanel", "WrapPanel", "TabItem", "Menu"}.Contains(xml.LocalName) OrElse
-                    (TypeOf item Is Button AndAlso ImportedPathContent(item) IsNot Nothing) Then
-                    Dim lastPosition As New Vector2(Single.NaN)
-                    Dim lastSize As New Vector2(Single.NaN)
-                    Dim lastRevision = -1
-                    item.ImportedLayout = Sub()
-                                              If lastRevision = revision AndAlso lastPosition = item.Position AndAlso lastSize = item.Size Then Return
-                                              If lastRevision = revision AndAlso lastSize = item.Size Then
-                                                  ' A scroll is translation, not a new measure pass. Keep
-                                                  ' the established XAML grid sizes and translate children.
-                                                  Dim delta = item.Position - lastPosition
-                                                  For Each child In item.Children
-                                                      If nodes.ContainsKey(child) AndAlso child.isVisible Then child.Position += delta
-                                                  Next
-                                              Else
-                                                  Arrange(item)
-                                              End If
-                                              lastPosition = item.Position
-                                              lastSize = item.Size
-                                              lastRevision = revision
-                                          End Sub
-                End If
+                AttachArrangement(item, xml)
             Next
+        End Sub
+
+        Public Sub AddRuntimeElement(item As SceneElement, xml As XmlElement)
+            nodes.Add(item, xml)
+            runtimeElements.Add(item)
+            item.ImportedMeasure = Function(width) Measure(item, width)
+            AttachArrangement(item, xml)
+            Invalidate()
+        End Sub
+
+        Public Sub RemoveRuntimeElement(item As SceneElement)
+            If Not runtimeElements.Remove(item) Then Return
+            nodes.Remove(item)
+            item.ImportedMeasure = Nothing
+            item.ImportedLayout = Nothing
+            Invalidate()
+        End Sub
+
+        Private Sub AttachArrangement(item As SceneElement, xml As XmlElement)
+            If Not ({"Window", "UserControl", "ContentControl", "Border", "Grid", "DockPanel", "StackPanel", "WrapPanel", "TabItem", "Menu"}.Contains(xml.LocalName) OrElse
+                    (TypeOf item Is Button AndAlso ImportedPathContent(item) IsNot Nothing)) Then Return
+
+            Dim lastPosition As New Vector2(Single.NaN)
+            Dim lastSize As New Vector2(Single.NaN)
+            Dim lastRevision = -1
+            item.ImportedLayout = Sub()
+                                      If lastRevision = revision AndAlso lastPosition = item.Position AndAlso lastSize = item.Size Then Return
+                                      If lastRevision = revision AndAlso lastSize = item.Size Then
+                                          ' Translating the viewport preserves the measured child sizes.
+                                          Dim delta = item.Position - lastPosition
+                                          For Each child In VisualChildren(item)
+                                              child.Position += delta
+                                          Next
+                                      Else
+                                          Arrange(item)
+                                      End If
+                                      lastPosition = item.Position
+                                      lastSize = item.Size
+                                      lastRevision = revision
+                                  End Sub
         End Sub
 
         Private Function VisualChildren(item As SceneElement) As SceneElement()
@@ -87,10 +111,12 @@ Namespace [Shared].Drawing.Designer
             Dim xml = nodes(item)
             Dim available = Math.Max(1, width - item.Margin.Left - item.Margin.Right)
             available = Math.Min(available, Number(xml, "Width", available))
-            available = Math.Min(available, Number(xml, "MaxWidth", Single.MaxValue))
+            Dim isRuntime = runtimeElements.Contains(item)
+            available = Math.Min(available, If(isRuntime, item.MaxSize.X, Number(xml, "MaxWidth", Single.MaxValue)))
             Dim desired As Vector2
-            If xml.HasAttribute("Type", "urn:projectz:import") AndAlso item.ImportedMeasure IsNot Nothing Then
-                desired = item.ImportedMeasure.Invoke(available)
+            Dim customMeasure As Func(Of Single, Vector2) = Nothing
+            If customMeasures.TryGetValue(item, customMeasure) Then
+                desired = customMeasure.Invoke(available)
             ElseIf TypeOf item Is TextElement Then
                 Dim text = DirectCast(item, TextElement)
                 desired = text.MeasureXamlText(available)
@@ -196,8 +222,9 @@ Namespace [Shared].Drawing.Designer
             End If
             desired.X = Number(xml, "Width", desired.X)
             desired.Y = Number(xml, "Height", desired.Y)
-            desired = Vector2.Max(desired, New Vector2(Number(xml, "MinWidth", 0), Number(xml, "MinHeight", 0)))
-            desired = Vector2.Min(desired, New Vector2(Number(xml, "MaxWidth", Single.MaxValue), Number(xml, "MaxHeight", Single.MaxValue)))
+            Dim minimum = If(isRuntime, item.MinSize, New Vector2(Number(xml, "MinWidth", 0), Number(xml, "MinHeight", 0)))
+            Dim maximum = If(isRuntime, item.MaxSize, New Vector2(Number(xml, "MaxWidth", Single.MaxValue), Number(xml, "MaxHeight", Single.MaxValue)))
+            desired = Vector2.Min(Vector2.Max(desired, minimum), maximum)
             Return desired + New Vector2(item.Margin.Left + item.Margin.Right, item.Margin.Top + item.Margin.Bottom)
         End Function
 

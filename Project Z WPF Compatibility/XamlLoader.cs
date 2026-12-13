@@ -324,6 +324,7 @@ public static class XamlLoader
         parser.AttachImportedLayout();
         foreach (var (node, wrapper) in wrappers)
         {
+            wrapper.ImportedLayoutParser ??= parser;
             foreach (var property in new[] { "Grid.Row", "Grid.Column", "Grid.RowSpan", "Grid.ColumnSpan" })
             {
                 if ((string?)node.Attribute(property) is not { } text) continue;

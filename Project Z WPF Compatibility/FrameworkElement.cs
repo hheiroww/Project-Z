@@ -368,6 +368,8 @@ public class FrameworkElement : UIElement
     public ResourceDictionary Resources { get; } = new();
     internal readonly List<FrameworkElement> LogicalChildren = new();
     internal Action<string, object?>? MarkupSetter;
+    internal global::ProjectZ.Shared.Drawing.Designer.SceneXamlParser? ImportedLayoutParser;
+    bool hasRuntimeImportedLayout;
     internal Dictionary<string, FrameworkElement>? NameScope;
     internal Dictionary<string, object>? ObjectNameScope;
     internal string? XamlSourceDirectory;
@@ -400,6 +402,50 @@ public class FrameworkElement : UIElement
             if (!child.hasContext && !child.IsDisposed && child.Parent == this) child.ContextChanged();
     }
     internal void Reparent(FrameworkElement? parent) { Parent = parent; ContextChanged(); NotifyVisibility(); }
+    internal void AttachLayoutChild(FrameworkElement child)
+    {
+        if (ImportedLayoutParser is not { } parser || child.ImportedLayoutParser != null ||
+            !ReferenceEquals(NativeElement.OwnerScene, child.NativeElement.OwnerScene))
+            return;
+
+        child.ImportedLayoutParser = parser;
+        child.hasRuntimeImportedLayout = true;
+        child.MarkupSetter = (property, value) => parser.SetImportedProperty(child.NativeElement, property,
+            Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture));
+        parser.AddRuntimeLayoutElement(child.NativeElement, child.GetType().Name);
+        if (child.WidthSpecified) child.SyncMarkup(nameof(Width), child.Width);
+        if (child.HeightSpecified) child.SyncMarkup(nameof(Height), child.Height);
+        if (child.HorizontalAlignmentSpecified) child.SyncMarkup(nameof(HorizontalAlignment), child.HorizontalAlignment);
+        if (child.VerticalAlignmentSpecified) child.SyncMarkup(nameof(VerticalAlignment), child.VerticalAlignment);
+        child.SyncMarkup(nameof(Visibility), child.Visibility);
+        if (this is Controls.Grid)
+        {
+            child.SyncMarkup("Grid.Row", Controls.Grid.GetRow(child));
+            child.SyncMarkup("Grid.Column", Controls.Grid.GetColumn(child));
+            child.SyncMarkup("Grid.RowSpan", Controls.Grid.GetRowSpan(child));
+            child.SyncMarkup("Grid.ColumnSpan", Controls.Grid.GetColumnSpan(child));
+        }
+        if (this is Controls.DockPanel) child.SyncMarkup("DockPanel.Dock", Controls.DockPanel.GetDock(child));
+        if (child is Controls.Grid grid) grid.DefinitionsChanged = parser.InvalidateImportedLayout;
+        foreach (var descendant in child.LogicalChildren)
+            child.AttachLayoutChild(descendant);
+    }
+
+    internal void DetachLayoutChild(FrameworkElement child)
+    {
+        if (!child.hasRuntimeImportedLayout || ImportedLayoutParser is not { } parser ||
+            child.ImportedLayoutParser != parser)
+            return;
+
+        foreach (var descendant in child.LogicalChildren)
+            child.DetachLayoutChild(descendant);
+        parser.RemoveRuntimeLayoutElement(child.NativeElement);
+        child.hasRuntimeImportedLayout = false;
+        child.ImportedLayoutParser = null;
+        child.MarkupSetter = null;
+        if (child is Controls.Grid grid) grid.DefinitionsChanged = null;
+    }
+
     public FrameworkElement() : this(new RectangleElement(Application.Current.ControlScene)) { }
     // Optional WPF drawing overlays have an empty native projection.
     protected virtual void OnRender(Media.DrawingContext drawingContext) { }

@@ -152,6 +152,19 @@ Namespace [Shared].Drawing.Designer
             importedLayout.Attach()
         End Sub
         Private importedLayout As LegacyWindowLayout
+        Private ReadOnly runtimeLayoutMarkup As New XmlDocument()
+
+        ''' <summary>Give a programmatically added compatibility control a layout slot.</summary>
+        Public Sub AddRuntimeLayoutElement(element As SceneElement, elementName As String)
+            Dim markup = runtimeLayoutMarkup.CreateElement(elementName)
+            _markupByElement.Add(element, markup)
+            importedLayout.AddRuntimeElement(element, markup)
+        End Sub
+
+        Public Sub RemoveRuntimeLayoutElement(element As SceneElement)
+            importedLayout.RemoveRuntimeElement(element)
+            _markupByElement.Remove(element)
+        End Sub
         Public Sub InvalidateImportedLayout()
             importedLayout?.Invalidate()
         End Sub

@@ -132,9 +132,22 @@ public class ContentControl : Control
         set
         {
             if (ReferenceEquals(Content, value)) return;
-            if (Content is FrameworkElement old) { NativeElement.Children.Remove(old.NativeElement); LogicalChildren.Remove(old); old.Reparent(null); }
+            if (Content is FrameworkElement old)
+            {
+                DetachLayoutChild(old);
+                NativeElement.Children.Remove(old.NativeElement);
+                LogicalChildren.Remove(old);
+                old.Reparent(null);
+            }
             content = value;
-            if (value is FrameworkElement child) { PrepareContentChild(child); NativeElement.Children.Add(child.NativeElement); LogicalChildren.Add(child); child.Reparent(this); }
+            if (value is FrameworkElement child)
+            {
+                PrepareContentChild(child);
+                NativeElement.Children.Add(child.NativeElement);
+                LogicalChildren.Add(child);
+                child.Reparent(this);
+                AttachLayoutChild(child);
+            }
             else if (value != null) throw new NotSupportedException("This content control requires a FrameworkElement.");
             Changed(nameof(Content));
         }
@@ -293,9 +306,20 @@ public sealed class UIElementCollection : Collection<FrameworkElement>
         if (owner is Canvas canvas) canvas.AttachChild(item);
         if (owner is RichTextBox) ((Native.RichTextBox)owner.NativeElement).Elements.Insert(index, item.NativeElement);
         owner.NativeElement.Children.Add(item.NativeElement);
+        owner.AttachLayoutChild(item);
         owner.NativeElement.OwnerScene.AddElement(item.NativeElement);
     }
-    protected override void RemoveItem(int index) { var item = this[index]; owner.NativeElement.Children.Remove(item.NativeElement); if (owner is RichTextBox) ((Native.RichTextBox)owner.NativeElement).Elements.Remove(item.NativeElement); owner.LogicalChildren.Remove(item); item.Reparent(null); owner.NativeElement.OwnerScene.RemoveElement(item.NativeElement); base.RemoveItem(index); }
+    protected override void RemoveItem(int index)
+    {
+        var item = this[index];
+        owner.DetachLayoutChild(item);
+        owner.NativeElement.Children.Remove(item.NativeElement);
+        if (owner is RichTextBox) ((Native.RichTextBox)owner.NativeElement).Elements.Remove(item.NativeElement);
+        owner.LogicalChildren.Remove(item);
+        item.Reparent(null);
+        owner.NativeElement.OwnerScene.RemoveElement(item.NativeElement);
+        base.RemoveItem(index);
+    }
     protected override void SetItem(int index, FrameworkElement item) { RemoveItem(index); InsertItem(index, item); }
     protected override void ClearItems() { while (Count != 0) RemoveAt(Count - 1); }
     internal void AddExisting(FrameworkElement item) { Items.Add(item); owner.LogicalChildren.Add(item); item.Reparent(owner); }
