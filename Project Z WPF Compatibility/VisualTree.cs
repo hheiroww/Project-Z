@@ -14,15 +14,19 @@ namespace ProjectZ.WpfCompatibility
         public Point PointToScreen(Point point)
         {
             var position=new NativePoint { X=(int)(point.X+NativeElement.Rectangle.X),Y=(int)(point.Y+NativeElement.Rectangle.Y) };
-            if(NativeElement.OwnerScene?.sender() is { } game) ClientToScreen(global::ProjectZ.Windows.Composition.WindowsComposition.ResolveHwnd(game),ref position);
+            var handle=GetVisualWindowHandle();
+            if(handle!=IntPtr.Zero) ClientToScreen(handle,ref position);
             return new(position.X,position.Y);
         }
         public Point PointFromScreen(Point point)
         {
             var position=new NativePoint { X=(int)point.X,Y=(int)point.Y };
-            if(NativeElement.OwnerScene?.sender() is { } game) ScreenToClient(global::ProjectZ.Windows.Composition.WindowsComposition.ResolveHwnd(game),ref position);
+            var handle=GetVisualWindowHandle();
+            if(handle!=IntPtr.Zero) ScreenToClient(handle,ref position);
             return new(position.X-NativeElement.Rectangle.X,position.Y-NativeElement.Rectangle.Y);
         }
+        IntPtr GetVisualWindowHandle() => Window.GetWindow(this)?.NativeHandle ??
+            (NativeElement.OwnerScene?.sender() is { } game ? global::ProjectZ.Windows.Composition.WindowsComposition.ResolveHwnd(game) : IntPtr.Zero);
         [StructLayout(LayoutKind.Sequential)] struct NativePoint { public int X,Y; }
         [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr window,ref NativePoint point);
         [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr window,ref NativePoint point);

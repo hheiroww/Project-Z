@@ -304,16 +304,26 @@ public partial class UIElement : DependencyObject, IInputElement, IDisposable
                 "TextInput" => new Input.TextCompositionEventArgs(Input.Keyboard.PrimaryDevice, new Input.TextComposition(Input.InputManager.Current, this, (string)a[0]!)),
                 _ => new Input.KeyEventArgs((Input.Key)(int)(Microsoft.Xna.Framework.Input.Keys)a[0]!)
             };
-            Route(name, args);
             if (name == "MouseLeftButtonDown" && args is Input.MouseButtonEventArgs click)
             {
-                var now = Environment.TickCount64; var point = GlobalPoint(a[0]);
-                if (previousClick != 0 && now - previousClick <= System.Windows.Forms.SystemInformation.DoubleClickTime && Math.Abs(point.X - previousClickPosition.X) <= 4 && Math.Abs(point.Y - previousClickPosition.Y) <= 4)
+                var now = Environment.TickCount64;
+                var point = GlobalPoint(a[0]);
+                var tolerance = System.Windows.Forms.SystemInformation.DoubleClickSize;
+                if (previousClick != 0 && now - previousClick <= System.Windows.Forms.SystemInformation.DoubleClickTime &&
+                    Math.Abs(point.X - previousClickPosition.X) <= tolerance.Width / 2 &&
+                    Math.Abs(point.Y - previousClickPosition.Y) <= tolerance.Height / 2)
                 {
-                    var twice = new Input.MouseButtonEventArgs(point, Input.MouseButtonState.Pressed) { ClickCount = 2 };
-                    Route("MouseDoubleClick", twice); args.Handled |= twice.Handled; previousClick = 0;
+                    click.ClickCount = 2;
+                    previousClick = 0;
                 }
                 else { previousClick = now; previousClickPosition = point; }
+            }
+            Route(name, args);
+            if (name == "MouseLeftButtonDown" && args is Input.MouseButtonEventArgs { ClickCount: 2 })
+            {
+                var twice = new Input.MouseButtonEventArgs(GlobalPoint(a[0]), Input.MouseButtonState.Pressed) { ClickCount = 2 };
+                Route("MouseDoubleClick", twice);
+                args.Handled |= twice.Handled;
             }
             return args.Handled;
         };
