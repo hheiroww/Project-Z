@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using Microsoft.Web.WebView2.Core;
 using ProjectZ.Shared.Drawing.UI;
@@ -51,7 +52,14 @@ public class WebView2 : Control
     public Uri? Source
     {
         get => browser?.Source ?? source;
-        set { if (value != null && !value.IsAbsoluteUri) throw new ArgumentException("WebView2 needs an absolute URI.", nameof(value)); source = value; if (browser != null && value != null) browser.Source = value; else if (IsLoaded && value != null) ObserveInitialization(); Changed(nameof(Source)); }
+        set
+        {
+            if (value != null && !value.IsAbsoluteUri) throw new ArgumentException("WebView2 needs an absolute URI.", nameof(value));
+            source = value;
+            if (value != null && browser?.CoreWebView2 != null) browser.Source = value;
+            else if (IsLoaded && value != null) ObserveInitialization();
+            Changed(nameof(Source));
+        }
     }
     public CoreWebView2CreationProperties? CreationProperties
     {
@@ -72,29 +80,66 @@ public class WebView2 : Control
     public Task EnsureCoreWebView2Async(CoreWebView2Environment? environment = null, CoreWebView2ControllerOptions? controllerOptions = null)
     {
         Dispatcher.VerifyAccess(); ObjectDisposedException.ThrowIf(IsDisposed, this);
-        Attach();
-        return initialization ??= InitializeAsync(environment, controllerOptions);
+        if (initialization is { IsFaulted: false, IsCanceled: false }) return initialization;
+        ReleaseNativeHost();
+        InitializationException = null;
+        return initialization = InitializeAsync(environment, controllerOptions);
     }
     async Task InitializeAsync(CoreWebView2Environment? environment, CoreWebView2ControllerOptions? controllerOptions)
     {
-        await browser!.EnsureCoreWebView2Async(environment, controllerOptions);
-        if (!IsDisposed && source != null) browser.Source = source;
+        bool allowAlternateProfile = environment == null && creationProperties == null &&
+            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER"));
+        try
+        {
+            Attach(null, allowAlternateProfile);
+            try { await browser!.EnsureCoreWebView2Async(environment, controllerOptions); }
+            catch (Exception error) when (allowAlternateProfile && !IsDisposed && MayRetryWithAlternateProfile(error))
+            {
+                ReleaseNativeHost();
+                Attach(GetAlternateUserDataFolder(), suppressRecoverableFailure: false);
+                await browser!.EnsureCoreWebView2Async(null, controllerOptions);
+            }
+            if (!IsDisposed && source != null) browser!.Source = source;
+        }
+        catch (Exception error)
+        {
+            InitializationException = error;
+            ReleaseNativeHost();
+            throw;
+        }
+    }
+    static bool MayRetryWithAlternateProfile(Exception error) => error switch
+    {
+        COMException { HResult: not unchecked((int)0x80070002) } => true,
+        UnauthorizedAccessException => true,
+        _ => false
+    };
+    static string GetAlternateUserDataFolder()
+    {
+        string appName = Assembly.GetEntryAssembly()?.GetName().Name ?? "Application";
+        string folderName = "App-" + string.Concat(appName.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '_'));
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ProjectZ", "WebView2Profiles", folderName);
     }
     async void ObserveInitialization()
     {
         try { await EnsureCoreWebView2Async(); }
-        catch (Exception error) when (error is COMException or InvalidOperationException or ObjectDisposedException) { InitializationException = error; }
+        catch (Exception error) { InitializationException = error; }
     }
-    void Attach()
+    void Attach(string? userDataFolder, bool suppressRecoverableFailure)
     {
-        if (browser != null) return;
         var game = NativeElement.OwnerScene?.sender() ?? throw new InvalidOperationException("WebView2 needs a running Project-Z scene.");
         var hwnd = global::ProjectZ.Windows.Composition.WindowsComposition.ResolveHwnd(game);
         if (hwnd == IntPtr.Zero) throw new InvalidOperationException("Project-Z must create its native window before attaching WebView2.");
         panel = new(hwnd) { Visible = false };
         browser = new() { Dock = Forms.DockStyle.Fill, DefaultBackgroundColor = defaultBackgroundColor, ZoomFactor = zoomFactor, AllowExternalDrop = allowExternalDrop,
-            CreationProperties = creationProperties?.Native() ?? new() { UserDataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ProjectZ", "WebView2") } };
-        browser.CoreWebView2InitializationCompleted += (_, e) => { if (!IsDisposed) { InitializationException = e.InitializationException; CoreWebView2InitializationCompleted?.Invoke(this, e); } };
+            CreationProperties = creationProperties?.Native() ?? new() { UserDataFolder = userDataFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ProjectZ", "WebView2") } };
+        browser.CoreWebView2InitializationCompleted += (_, e) =>
+        {
+            if (IsDisposed) return;
+            if (suppressRecoverableFailure && e.InitializationException is { } error && MayRetryWithAlternateProfile(error)) return;
+            InitializationException = e.InitializationException;
+            CoreWebView2InitializationCompleted?.Invoke(this, e);
+        };
         browser.NavigationStarting += (_, e) => { if (!IsDisposed) NavigationStarting?.Invoke(this, e); };
         browser.NavigationCompleted += (_, e) => { if (!IsDisposed) NavigationCompleted?.Invoke(this, e); };
         browser.ContentLoading += (_, e) => { if (!IsDisposed) ContentLoading?.Invoke(this, e); };
@@ -140,12 +185,16 @@ public class WebView2 : Control
     public void GoForward() => RequireBrowser().GoForward();
     public void Reload() => RequireBrowser().Reload();
     NativeBrowser RequireBrowser() { ObjectDisposedException.ThrowIf(IsDisposed, this); return browser ?? throw new InvalidOperationException("Initialize WebView2 before using its browser API."); }
+    void ReleaseNativeHost()
+    {
+        browser?.Dispose(); panel?.Dispose(); browser = null; panel = null;
+        if (messageHostAttached) { application.DetachNativeMessageHost(); messageHostAttached = false; }
+    }
     public override void Dispose()
     {
         if (IsDisposed) return;
         NativeElement.OwnerScene.PreDraw -= ArrangeBeforeDraw; NativeElement.OwnerScene.PostDraw -= ArrangeBeforeDraw;
-        browser?.Dispose(); panel?.Dispose(); browser = null; panel = null;
-        if (messageHostAttached) { application.DetachNativeMessageHost(); messageHostAttached = false; }
+        ReleaseNativeHost();
         base.Dispose();
     }
 }
