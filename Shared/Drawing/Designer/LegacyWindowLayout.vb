@@ -238,39 +238,69 @@ Namespace [Shared].Drawing.Designer
                                naturalHeight + item.Padding.Top + item.Padding.Bottom)
         End Function
 
-        Private Function TrackSizes(item As SceneElement, horizontal As Boolean, width As Single, height As Single, stretch As Boolean) As Single()
+        Private Function TrackSizes(item As SceneElement, horizontal As Boolean, width As Single, height As Single,
+                                    stretch As Boolean, Optional columns As Single() = Nothing) As Single()
             Dim grid = DirectCast(item, Grid)
             Dim definitions = If(horizontal, grid.ColumnDefinitions, grid.RowDefinitions)
             If definitions.Count = 0 Then definitions = New List(Of GridDefinition) From {GridDefinition.StarSize()}
             Dim desired(definitions.Count - 1) As Single
-            Dim columns = If(horizontal, Nothing, TrackSizes(item, True, width, height, Not IsUnconstrained(width)))
+            Dim modes(definitions.Count - 1) As GridSizeMode
+            Dim needsMeasure As Boolean
+            For track = 0 To definitions.Count - 1
+                Dim definition = definitions(track)
+                modes(track) = definition.SizeMode.GetValueOrDefault(If(definition.Size < 0, GridSizeMode.Auto,
+                    If(definition.Size = 0, GridSizeMode.Star, GridSizeMode.Pixel)))
+                needsMeasure = needsMeasure OrElse modes(track) = GridSizeMode.Auto OrElse
+                    (modes(track) = GridSizeMode.Star AndAlso Not stretch)
+            Next
+            If Not needsMeasure Then Return Grid.ComputeTrackSizes(definitions, If(horizontal, width, height), desired, stretch)
+            If Not horizontal AndAlso columns Is Nothing Then
+                columns = TrackSizes(item, True, width, height, Not IsUnconstrained(width))
+            End If
+            Dim trackProperty = If(horizontal, "Grid.Column", "Grid.Row")
+            Dim spanProperty = If(horizontal, "Grid.ColumnSpan", "Grid.RowSpan")
             For Each child In VisualChildren(item)
                 Dim xml = nodes(child)
-                Dim index = Math.Clamp(CInt(Number(xml, If(horizontal, "Grid.Column", "Grid.Row"), 0)), 0, definitions.Count - 1)
-                Dim span = Math.Clamp(CInt(Number(xml, If(horizontal, "Grid.ColumnSpan", "Grid.RowSpan"), 1)), 1, definitions.Count - index)
+                Dim index = Math.Clamp(CInt(Number(xml, trackProperty, 0)), 0, definitions.Count - 1)
+                Dim span = Math.Clamp(CInt(Number(xml, spanProperty, 1)), 1, definitions.Count - index)
                 ' Spanning content can use the star track's remaining space;
                 ' it must not force that entire width into an adjacent Auto track.
-                If span > 1 AndAlso stretch AndAlso Enumerable.Range(index, span).Any(Function(i) definitions(i).SizeMode.GetValueOrDefault(If(definitions(i).Size < 0, GridSizeMode.Auto, If(definitions(i).Size = 0, GridSizeMode.Star, GridSizeMode.Pixel))) = GridSizeMode.Star) Then Continue For
-                Dim flexible = Enumerable.Range(index, span).Where(Function(i)
-                                                                      Dim definition = definitions(i)
-                                                                      Dim mode = definition.SizeMode.GetValueOrDefault(If(definition.Size < 0, GridSizeMode.Auto, If(definition.Size = 0, GridSizeMode.Star, GridSizeMode.Pixel)))
-                                                                      Return mode <> GridSizeMode.Pixel AndAlso (Not stretch OrElse mode <> GridSizeMode.Star)
-                                                                  End Function).ToArray()
-                If flexible.Length = 0 Then Continue For
+                Dim flexible = 0
+                Dim established = 0.0
+                For track = index To index + span - 1
+                    Dim mode = modes(track)
+                    If span > 1 AndAlso stretch AndAlso mode = GridSizeMode.Star Then
+                        flexible = 0
+                        Exit For
+                    End If
+                    established += If(mode = GridSizeMode.Pixel, definitions(track).Size, desired(track))
+                    If mode = GridSizeMode.Auto OrElse (mode = GridSizeMode.Star AndAlso Not stretch) Then flexible += 1
+                Next
+                If flexible = 0 Then Continue For
                 Dim childWidth = Single.MaxValue
                 If Not horizontal Then
                     Dim col = Math.Clamp(CInt(Number(xml, "Grid.Column", 0)), 0, columns.Length - 1)
-                    childWidth = columns.Skip(col).Take(CInt(Number(xml, "Grid.ColumnSpan", 1))).Sum()
+                    childWidth = TrackExtent(columns, col, CInt(Number(xml, "Grid.ColumnSpan", 1)))
                 End If
                 Dim size = Measure(child, childWidth)
                 Dim requested = If(horizontal, size.X, size.Y)
-                Dim established = Enumerable.Range(index, span).Sum(Function(i) If(definitions(i).SizeMode = GridSizeMode.Pixel OrElse (definitions(i).SizeMode Is Nothing AndAlso definitions(i).Size > 0), definitions(i).Size, desired(i)))
-                Dim addition = Math.Max(0, requested - established) / flexible.Length
-                For Each track In flexible
-                    desired(track) += addition
+                Dim addition = Math.Max(0, requested - CSng(established)) / flexible
+                For track = index To index + span - 1
+                    If modes(track) = GridSizeMode.Auto OrElse (modes(track) = GridSizeMode.Star AndAlso Not stretch) Then
+                        desired(track) += addition
+                    End If
                 Next
             Next
             Return Grid.ComputeTrackSizes(definitions, If(horizontal, width, height), desired, stretch)
+        End Function
+
+        Private Shared Function TrackExtent(sizes As Single(), start As Integer, count As Integer) As Single
+            If count <= 0 Then Return 0
+            Dim length = 0.0
+            For track = start To start + Math.Min(count, sizes.Length - start) - 1
+                length += sizes(track)
+            Next
+            Return CSng(length)
         End Function
 
         Private Sub Arrange(item As SceneElement)
@@ -286,7 +316,8 @@ Namespace [Shared].Drawing.Designer
             Dim height = Math.Max(0, item.Size.Y - item.Padding.Top - item.Padding.Bottom)
             Dim start = item.Position + New Vector2(item.Padding.Left, item.Padding.Top)
             Dim stackOffset As Single
-            Dim horizontalStack = TypeOf item Is StackPanel AndAlso DirectCast(item, StackPanel).Orientation = Orientation.Horizontal
+            Dim stack = TryCast(item, StackPanel)
+            Dim horizontalStack = stack IsNot Nothing AndAlso stack.Orientation = Orientation.Horizontal
             Dim children = VisualChildren(item)
             Dim trimWidth = width
             If horizontalStack AndAlso children.Any(AddressOf CanTrimText) Then
@@ -297,23 +328,36 @@ Namespace [Shared].Drawing.Designer
                 Next
                 trimWidth = Math.Max(0, trimWidth)
             End If
-            Dim columns = If(TypeOf item Is Grid, TrackSizes(item, True, width, height, True), {width})
-            Dim rows = If(TypeOf item Is Grid, TrackSizes(item, False, width, height, True), {height})
+            Dim isGrid = TypeOf item Is Grid
+            Dim columns = If(isGrid, TrackSizes(item, True, width, height, True), {width})
+            Dim rows = If(isGrid, TrackSizes(item, False, width, height, True,
+                                             If(IsUnconstrained(width), Nothing, columns)), {height})
             For Each child In children
                 Dim xml = nodes(child)
                 Dim col = Math.Clamp(CInt(Number(xml, "Grid.Column", 0)), 0, columns.Length - 1)
                 Dim row = Math.Clamp(CInt(Number(xml, "Grid.Row", 0)), 0, rows.Length - 1)
-                Dim slotWidth = columns.Skip(col).Take(CInt(Number(xml, "Grid.ColumnSpan", 1))).Sum()
-                Dim slotHeight = rows.Skip(row).Take(CInt(Number(xml, "Grid.RowSpan", 1))).Sum()
+                Dim slotWidth = TrackExtent(columns, col, CInt(Number(xml, "Grid.ColumnSpan", 1)))
+                Dim slotHeight = TrackExtent(rows, row, CInt(Number(xml, "Grid.RowSpan", 1)))
                 Dim trimText = horizontalStack AndAlso CanTrimText(child)
-                Dim desired = Measure(child, If(horizontalStack, Single.MaxValue, slotWidth))
+                Dim ha = xml.GetAttribute("HorizontalAlignment"), va = xml.GetAttribute("VerticalAlignment")
+                Dim fixedWidth = Single.IsFinite(Number(xml, "Width", Single.NaN))
+                Dim fixedHeight = Single.IsFinite(Number(xml, "Height", Single.NaN))
+                Dim stretchHorizontally = ha = "" OrElse ha = "Stretch"
+                Dim stretchVertically = va = "" OrElse va = "Stretch"
+                ' Stretch slots already have their size from the track calculation.
+                ' Measure here only when positioning or sizing uses the natural extent.
+                Dim desired = Vector2.Zero
+                If stack IsNot Nothing OrElse fixedWidth OrElse fixedHeight OrElse Not stretchHorizontally OrElse
+                    Not stretchVertically OrElse customMeasures.ContainsKey(child) Then
+                    desired = Measure(child, If(horizontalStack, Single.MaxValue, slotWidth))
+                End If
                 If trimText Then
                     Dim minimum = Number(xml, "MinWidth", 0) + child.Margin.Left + child.Margin.Right
                     desired.X = Math.Max(minimum, Math.Min(desired.X, trimWidth))
                     trimWidth = Math.Max(0, trimWidth - desired.X)
                 End If
-                Dim location = start + New Vector2(columns.Take(col).Sum(), rows.Take(row).Sum())
-                If TypeOf item Is StackPanel Then
+                Dim location = start + New Vector2(TrackExtent(columns, 0, col), TrackExtent(rows, 0, row))
+                If stack IsNot Nothing Then
                     If horizontalStack Then
                         location.X += stackOffset
                         slotWidth = desired.X
@@ -327,14 +371,9 @@ Namespace [Shared].Drawing.Designer
                 Dim margin = child.Margin
                 Dim childWidth = Math.Max(0, slotWidth - margin.Left - margin.Right)
                 Dim childHeight = Math.Max(0, slotHeight - margin.Top - margin.Bottom)
-                Dim ha = xml.GetAttribute("HorizontalAlignment"), va = xml.GetAttribute("VerticalAlignment")
-                Dim fixedWidth = Single.IsFinite(Number(xml, "Width", Single.NaN))
-                Dim fixedHeight = Single.IsFinite(Number(xml, "Height", Single.NaN))
-                Dim stretchHorizontally = ha = "" OrElse ha = "Stretch"
-                Dim stretchVertically = va = "" OrElse va = "Stretch"
                 If fixedWidth OrElse Not stretchHorizontally Then childWidth = Math.Max(0, desired.X - margin.Left - margin.Right)
                 If fixedHeight OrElse Not stretchVertically Then childHeight = Math.Max(0, desired.Y - margin.Top - margin.Bottom)
-                If TypeOf item Is Grid AndAlso CanTrimText(child) Then
+                If isGrid AndAlso CanTrimText(child) Then
                     childWidth = Math.Min(childWidth, Math.Max(0, slotWidth - margin.Left - margin.Right))
                 End If
                 If ha = "Center" Then
