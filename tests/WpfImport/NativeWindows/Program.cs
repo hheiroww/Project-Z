@@ -10,6 +10,11 @@ internal static class Program
     {
         CheckWindowPlacement();
         if (args is ["--placement-only"]) return;
+        if (args is ["--layered-soak"])
+        {
+            Hosting.Run(static () => new LayeredWindowSoak());
+            return;
+        }
         if (args is ["--imported-paths-only"])
         {
             ImportedPathChecks.Run();

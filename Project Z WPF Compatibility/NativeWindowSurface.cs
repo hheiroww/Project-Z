@@ -291,7 +291,7 @@ public sealed class NativeWindowSurface : IDisposable
         }
         protected override void EndDraw()
         {
-            // A DXGI flip-model present would take over this HWND. Initialize the device
+            // Wait for the window to choose its presentation target. Initialize the device
             // off-screen until the Window selects ordinary or per-pixel-alpha presentation.
             if (!windowPresentationStarted) return;
             if (layeredFrame == null) { base.EndDraw(); return; }
@@ -299,6 +299,10 @@ public sealed class NativeWindowSurface : IDisposable
             int pixelCount = frame.Width * frame.Height;
             if (layeredPixels?.Length != pixelCount) layeredPixels = new Color[pixelCount];
             frame.GetData(layeredPixels);
+            // The swap chain belongs to the hidden renderer. Retire the native
+            // frame so its per-frame descriptors can be reused. The separate
+            // transparent window receives only the pixels we just read back.
+            base.EndDraw();
             layeredFrame.Present(layeredHandle, layeredPixels, frame.Width, frame.Height, layeredOpacity);
         }
         public void RenderTick(bool force)
