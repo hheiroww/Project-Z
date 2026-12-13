@@ -20,6 +20,7 @@ foreach ($id in $ids) {
         if ($metadata.package.metadata.id -ne $id -or $metadata.package.metadata.version -ne $version) { throw "Incorrect package identity: $path" }
         if ($ExpectedCommit -and $metadata.package.metadata.repository.commit -ne $ExpectedCommit) { throw "Package source commit mismatch: $id" }
         $required = switch ($id) {
+            { $_ -in 'ProjectZ', 'ProjectZ.Linux', 'ProjectZ.macOS' } { 'ThirdParty/Roboto/OFL.txt' }
             'ProjectZ' {
                 foreach ($rid in 'win-x64', 'win-arm64') {
                     "runtimes/$rid/native/ProjectZDesktopCapture.dll"
@@ -38,7 +39,7 @@ foreach ($id in $ids) {
             if (!$archive.GetEntry($entry)) { throw "Missing $entry in $id" }
         }
         if ($id -eq 'ProjectZ.macOS') {
-            $stream = $archive.GetEntry($required).Open()
+            $stream = $archive.GetEntry('runtimes/osx/native/libProjectZDesktopCapture.dylib').Open()
             try { $magic = [byte[]]::new(4); [void]$stream.Read($magic,0,4) } finally { $stream.Dispose() }
             if ([Convert]::ToHexString($magic) -notin @('CAFEBABE','CAFEBABF')) { throw 'macOS capture helper must be a universal Intel/Apple Silicon binary.' }
         }

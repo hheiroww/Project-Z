@@ -3,6 +3,7 @@
 - Windows applications can select DirectX 12, Vulkan, DirectX 11, or OpenGL automatically at startup.
 - Windows desktop capture creates output-duplication sessions off the render thread to keep the first frames responsive.
 - Text controls support native double-click word selection and Shift extension. Applications forwarding pointer input can pass the click count and Shift state to `SceneManager`.
+- Large scenes can load content incrementally, and the editable shader catalog includes motion shutter, Kick Twitch, and IFS fractal presets.
 - Linux and macOS packages use verified OpenGL shaders.
 
 ## 2026.12.10.1
