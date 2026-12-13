@@ -18,6 +18,10 @@ public sealed class NativeWindowSurface : IDisposable
     bool disposed;
     public Scene Scene { get { VerifyAlive(); return game.SurfaceScene; } }
     public IntPtr Handle { get { VerifyAlive(); return layeredWindow?.Handle ?? rendererHandle; } }
+    internal static IntPtr ResolvePresentationHandle(Game game) =>
+        game is SurfaceGame { LayeredHandle: var handle } && handle != IntPtr.Zero
+            ? handle
+            : WindowsComposition.ResolveHwnd(game);
     public int FrameCount { get { VerifyAlive(); return game.FrameCount; } }
     public bool IsClosed => disposed || game.Closed || !IsWindow(layeredWindow?.Handle ?? rendererHandle);
     public string Title
@@ -157,6 +161,7 @@ public sealed class NativeWindowSurface : IDisposable
         long nextIdleFrame;
         Color? backgroundBeforeBackdrop;
         public Scene SurfaceScene { get; private set; } = null!;
+        public IntPtr LayeredHandle => layeredHandle;
         public int FrameCount { get; private set; }
         public bool Closed { get; private set; }
         public SurfaceGame(string title, int width, int height, bool deferPresentation)

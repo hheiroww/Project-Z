@@ -159,7 +159,8 @@ public class WebView2 : Control
     void Attach(string? userDataFolder, bool suppressRecoverableFailure)
     {
         var game = NativeElement.OwnerScene?.sender() ?? throw new InvalidOperationException("WebView2 needs a running Project-Z scene.");
-        var hwnd = global::ProjectZ.Windows.Composition.WindowsComposition.ResolveHwnd(game);
+        // Layered surfaces keep the renderer HWND hidden behind their presentation window.
+        var hwnd = NativeWindowSurface.ResolvePresentationHandle(game);
         if (hwnd == IntPtr.Zero) throw new InvalidOperationException("Project-Z must create its native window before attaching WebView2.");
         panel = new(hwnd) { Visible = false };
         browser = new() { Dock = Forms.DockStyle.Fill, DefaultBackgroundColor = defaultBackgroundColor, ZoomFactor = zoomFactor, AllowExternalDrop = allowExternalDrop,
