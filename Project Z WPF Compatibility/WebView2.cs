@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -12,6 +13,8 @@ namespace ProjectZ.WpfCompatibility.Controls;
 /// <summary>Imports the WPF SDK surface onto heirowSnap's WinForms child-HWND hosting path.</summary>
 public class WebView2 : Control
 {
+    static readonly object automationLoadGate = new();
+    static IntPtr automationModule;
     sealed class ChildPanel(IntPtr parent) : Forms.Panel
     {
         protected override Forms.CreateParams CreateParams
@@ -21,6 +24,7 @@ public class WebView2 : Control
     }
     ChildPanel? panel;
     NativeBrowser? browser;
+    Rectangle? appliedRegion;
     Task? initialization;
     Uri? source;
     double zoomFactor = 1;
@@ -91,6 +95,7 @@ public class WebView2 : Control
             string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER"));
         try
         {
+            EnsureAutomationModule();
             Attach(null, allowAlternateProfile);
             try { await browser!.EnsureCoreWebView2Async(environment, controllerOptions); }
             catch (Exception error) when (allowAlternateProfile && !IsDisposed && MayRetryWithAlternateProfile(error))
@@ -108,6 +113,32 @@ public class WebView2 : Control
             throw;
         }
     }
+    static void EnsureAutomationModule()
+    {
+        lock (automationLoadGate)
+        {
+            if (automationModule != IntPtr.Zero) return;
+            // Resolve the Windows accessibility provider before WebView2 reaches its native delay-load thunk.
+            const uint SearchSystem32 = 0x00000800;
+            string systemLibrary = Path.Combine(Environment.SystemDirectory, "UIAutomationCore.dll");
+            var module = LoadLibraryExW(systemLibrary, IntPtr.Zero, SearchSystem32);
+            if (module == IntPtr.Zero)
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "The Windows accessibility library could not load for WebView2.");
+            if (GetProcAddress(module, "UiaReturnRawElementProvider") == IntPtr.Zero)
+            {
+                FreeLibrary(module);
+                throw new EntryPointNotFoundException("The Windows accessibility provider is unavailable for WebView2.");
+            }
+            automationModule = module;
+        }
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    static extern IntPtr LoadLibraryExW(string fileName, IntPtr file, uint flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Ansi, ExactSpelling = true)]
+    static extern IntPtr GetProcAddress(IntPtr module, string entryPoint);
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    static extern bool FreeLibrary(IntPtr module);
     static bool MayRetryWithAlternateProfile(Exception error) => error switch
     {
         COMException { HResult: not unchecked((int)0x80070002) } => true,
@@ -172,12 +203,28 @@ public class WebView2 : Control
             if (node.VirtualizationViewport != null) clip = Microsoft.Xna.Framework.Rectangle.Intersect(clip, node.VirtualizationViewport.Rectangle);
         }
         var intersection = Microsoft.Xna.Framework.Rectangle.Intersect(bounds, clip);
-        panel.Bounds = new(bounds.X, bounds.Y, Math.Max(1, bounds.Width), Math.Max(1, bounds.Height));
-        var region = new Region(new Rectangle(intersection.X - bounds.X, intersection.Y - bounds.Y, Math.Max(0, intersection.Width), Math.Max(0, intersection.Height)));
-        var old = panel.Region; panel.Region = region; old?.Dispose();
-        panel.Enabled = IsEnabled;
-        panel.Visible = visible && intersection.Width > 0 && intersection.Height > 0;
-        if (panel.Visible) panel.BringToFront();
+        if (!visible || intersection.Width <= 0 || intersection.Height <= 0)
+        {
+            if (panel.Visible) panel.Visible = false;
+            return;
+        }
+
+        Rectangle hostBounds = new(bounds.X, bounds.Y, Math.Max(1, bounds.Width), Math.Max(1, bounds.Height));
+        if (panel.Bounds != hostBounds) panel.Bounds = hostBounds;
+        Rectangle regionBounds = new(intersection.X - bounds.X, intersection.Y - bounds.Y, intersection.Width, intersection.Height);
+        if (appliedRegion != regionBounds)
+        {
+            var old = panel.Region;
+            panel.Region = new Region(regionBounds);
+            old?.Dispose();
+            appliedRegion = regionBounds;
+        }
+        if (panel.Enabled != IsEnabled) panel.Enabled = IsEnabled;
+        if (!panel.Visible)
+        {
+            panel.Visible = true;
+            panel.BringToFront();
+        }
     }
     public Task<string> ExecuteScriptAsync(string script) => RequireBrowser().ExecuteScriptAsync(script);
     public void NavigateToString(string htmlContent) => RequireBrowser().NavigateToString(htmlContent);
@@ -188,6 +235,7 @@ public class WebView2 : Control
     void ReleaseNativeHost()
     {
         browser?.Dispose(); panel?.Dispose(); browser = null; panel = null;
+        appliedRegion = null;
         if (messageHostAttached) { application.DetachNativeMessageHost(); messageHostAttached = false; }
     }
     public override void Dispose()

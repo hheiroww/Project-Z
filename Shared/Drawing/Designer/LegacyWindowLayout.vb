@@ -290,11 +290,11 @@ Namespace [Shared].Drawing.Designer
             Dim horizontalStack = TypeOf item Is StackPanel AndAlso DirectCast(item, StackPanel).Orientation = Orientation.Horizontal
             Dim children = VisualChildren(item)
             Dim trimWidth = width
-            If horizontalStack AndAlso children.Any(AddressOf CanTrimStackText) Then
+            If horizontalStack AndAlso children.Any(AddressOf CanTrimText) Then
                 ' Keep ordinary siblings at their intrinsic widths. Only labels
                 ' that request trimming share the available space.
                 For Each child In children
-                    If Not CanTrimStackText(child) Then trimWidth -= Measure(child, Single.MaxValue).X
+                    If Not CanTrimText(child) Then trimWidth -= Measure(child, Single.MaxValue).X
                 Next
                 trimWidth = Math.Max(0, trimWidth)
             End If
@@ -306,7 +306,7 @@ Namespace [Shared].Drawing.Designer
                 Dim row = Math.Clamp(CInt(Number(xml, "Grid.Row", 0)), 0, rows.Length - 1)
                 Dim slotWidth = columns.Skip(col).Take(CInt(Number(xml, "Grid.ColumnSpan", 1))).Sum()
                 Dim slotHeight = rows.Skip(row).Take(CInt(Number(xml, "Grid.RowSpan", 1))).Sum()
-                Dim trimText = horizontalStack AndAlso CanTrimStackText(child)
+                Dim trimText = horizontalStack AndAlso CanTrimText(child)
                 Dim desired = Measure(child, If(horizontalStack, Single.MaxValue, slotWidth))
                 If trimText Then
                     Dim minimum = Number(xml, "MinWidth", 0) + child.Margin.Left + child.Margin.Right
@@ -335,6 +335,9 @@ Namespace [Shared].Drawing.Designer
                 Dim stretchVertically = va = "" OrElse va = "Stretch"
                 If fixedWidth OrElse Not stretchHorizontally Then childWidth = Math.Max(0, desired.X - margin.Left - margin.Right)
                 If fixedHeight OrElse Not stretchVertically Then childHeight = Math.Max(0, desired.Y - margin.Top - margin.Bottom)
+                If TypeOf item Is Grid AndAlso CanTrimText(child) Then
+                    childWidth = Math.Min(childWidth, Math.Max(0, slotWidth - margin.Left - margin.Right))
+                End If
                 If ha = "Center" Then
                     location.X += (slotWidth - margin.Left - margin.Right - childWidth) / 2
                 ElseIf fixedWidth AndAlso stretchHorizontally Then
@@ -354,10 +357,10 @@ Namespace [Shared].Drawing.Designer
             Next
         End Sub
 
-        Private Function CanTrimStackText(item As SceneElement) As Boolean
+        Private Function CanTrimText(item As SceneElement) As Boolean
             Dim text = TryCast(item, TextElement)
             Return text IsNot Nothing AndAlso text.TextWrapping = TextWrapping.NoWrap AndAlso
-                text.TextTrimming <> TextTrimming.None AndAlso Not nodes(item).HasAttribute("Width")
+                text.TextTrimming <> TextTrimming.None AndAlso Not Single.IsFinite(Number(nodes(item), "Width", Single.NaN))
         End Function
 
         Private Sub ArrangeDock(panel As DockPanel)

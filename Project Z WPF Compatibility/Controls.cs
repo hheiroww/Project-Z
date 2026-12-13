@@ -20,22 +20,35 @@ public partial class Control : FrameworkElement
     {
         get
         {
-            if (background == null && NativeElement is NativePrimitives.RectangleElement rectangle)
+            if (background != null) return background;
+            if (NativeElement is NativePrimitives.RectangleElement rectangle)
             {
                 background = rectangle.BackgroundBrush is { } gradient ? Media.GradientBrush.Wrap(gradient)
                     : new Media.SolidColorBrush(Media.Color.FromPremultipliedNative(rectangle.BackgroundColor));
-                TrackBackground();
             }
+            else if (NativeElement is NativePrimitives.TextElement text)
+            {
+                if (text.BackgroundBrush is { } gradient) background = Media.GradientBrush.Wrap(gradient);
+                else if (text.BackgroundColor.A > 0)
+                    background = new Media.SolidColorBrush(Media.Color.FromPremultipliedNative(text.BackgroundColor));
+            }
+            TrackBackground();
             return background;
         }
         set
         {
             Dispatcher.VerifyAccess();
-            if (NativeElement is not NativePrimitives.RectangleElement rectangle) throw new NotSupportedException("This control has no background surface.");
+            if (NativeElement is NativePrimitives.TextElement)
+            {
+                if (value is not null and not Media.SolidColorBrush and not Media.GradientBrush)
+                    throw new NotSupportedException("Text backgrounds require a solid or gradient brush.");
+            }
+            else if (NativeElement is not NativePrimitives.RectangleElement)
+                throw new NotSupportedException("This control has no background surface.");
             if(background!=null) background.PropertyChanged-=BackgroundChanged;
             background=value;
             TrackBackground();
-            ApplyBackground(rectangle);
+            ApplyBackground();
             Changed(nameof(Background));
         }
     }
@@ -46,9 +59,20 @@ public partial class Control : FrameworkElement
         else background.AnimationScene = NativeElement.OwnerScene;
         background.PropertyChanged += BackgroundChanged;
     }
-    void BackgroundChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args) { if (args.PropertyName == nameof(Media.ImageBrush.ImageSource)) loadedBackgroundImage = null; ApplyBackground((NativePrimitives.RectangleElement)NativeElement); }
-    void ApplyBackground(NativePrimitives.RectangleElement rectangle)
+    void BackgroundChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
+        if (args.PropertyName == nameof(Media.ImageBrush.ImageSource)) loadedBackgroundImage = null;
+        ApplyBackground();
+    }
+    void ApplyBackground()
+    {
+            if (NativeElement is NativePrimitives.TextElement text)
+            {
+                text.BackgroundColor = (background as Media.SolidColorBrush)?.RenderColor ?? Microsoft.Xna.Framework.Color.Transparent;
+                text.BackgroundBrush = (background as Media.GradientBrush)?.Native;
+                return;
+            }
+            var rectangle = (NativePrimitives.RectangleElement)NativeElement;
             if (background is not Media.ImageBrush) ClearBackgroundImage();
             switch (background)
             {

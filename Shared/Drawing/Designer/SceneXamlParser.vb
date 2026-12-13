@@ -397,6 +397,14 @@ Namespace [Shared].Drawing.Designer
             If TypeOf element Is RectangleElement Then
                 ApplyBackgroundBrush(DirectCast(element, RectangleElement), xmlElement)
                 ApplyRoundedSurface(DirectCast(element, RectangleElement), xmlElement)
+            ElseIf TypeOf element Is TextElement AndAlso
+                (xmlElement.HasAttribute("Background") OrElse BrushDeclaration(xmlElement, "Background") IsNot Nothing) Then
+                Dim text = DirectCast(element, TextElement)
+                text.BackgroundBrush = ReadGradientBrush(xmlElement, "Background")
+                If text.BackgroundBrush Is Nothing Then
+                    Dim solidColor = ReadSolidSurfaceColor(xmlElement, "Background", Color.Transparent)
+                    text.BackgroundColor = Color.FromNonPremultiplied(solidColor.ToVector4())
+                End If
             End If
 
             ' Parse children with proper z-index assignment

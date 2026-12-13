@@ -40,6 +40,28 @@ Namespace [Shared].Drawing.UI.Primitives
         Public Property Strikethrough As Boolean
         Public Property Overline As Boolean
         Public Property BaselineDecoration As Boolean
+        Private backgroundColorValue As Color
+        Private backgroundBrushValue As XamlGradientBrush
+        Public Property BackgroundColor As Color
+            Get
+                Return backgroundColorValue
+            End Get
+            Set(value As Color)
+                If value = backgroundColorValue Then Return
+                backgroundColorValue = value
+                Scene?.RequestRender()
+            End Set
+        End Property
+        Public Property BackgroundBrush As XamlGradientBrush
+            Get
+                Return backgroundBrushValue
+            End Get
+            Set(value As XamlGradientBrush)
+                If value Is backgroundBrushValue Then Return
+                backgroundBrushValue = value
+                Scene?.RequestRender()
+            End Set
+        End Property
 
 #Region "Properties"
 
@@ -471,6 +493,7 @@ Namespace [Shared].Drawing.UI.Primitives
                 ' box and padding rather than replace it with smaller ink bounds.
                 If UseXamlTextLayout AndAlso arrangedSize.X > 0 AndAlso arrangedSize.Y > 0 Then Size = arrangedSize
             End If
+            If BackgroundColor.A > 0 OrElse BackgroundBrush IsNot Nothing Then DrawTextBackground()
             Dim textToDraw As String = If(_TextWrapping = TextWrapping.NoWrap, Text, WrappedText)
             If UseXamlTextLayout AndAlso Not String.IsNullOrEmpty(textToDraw) AndAlso
                (TextTrimming <> TextTrimming.None OrElse MaxSize.Y < Single.MaxValue) Then textToDraw = FitXamlText(textToDraw)
@@ -527,6 +550,17 @@ Namespace [Shared].Drawing.UI.Primitives
                 Else
                     spriteBatch.DrawString(currentFont, sanitizedText, Position, ApplyOpacity(ForegroundColor))
                 End If
+            End If
+        End Sub
+
+        Private Sub DrawTextBackground()
+            Dim bounds = Rectangle
+            If bounds.Width <= 0 OrElse bounds.Height <= 0 Then Return
+            If BackgroundBrush Is Nothing Then
+                spriteBatch.Draw(Textures.GetSharedWhiteTexture(Scene.graphicsDevice), bounds, ApplyOpacity(BackgroundColor))
+            Else
+                Dim texture = BackgroundBrush.GetTexture(Scene.graphicsDevice, CInt(Size.X), CInt(Size.Y))
+                spriteBatch.Draw(texture, bounds, ApplyOpacity(Color.White))
             End If
         End Sub
 
