@@ -680,7 +680,9 @@ Namespace [Shared].Drawing.UI.Input
         Private ReadOnly Property ContentHeight As Single
             Get
                 If _items.Count = 0 Then Return 0
-                Return ItemLocation(_items.Count - 1).Y + If(WrapItems OrElse ItemsOrientation = Orientation.Horizontal, _itemHeight, If(_itemElements.Count = 0, _itemHeight, _itemElements.Last().Size.Y))
+                If WrapItems Then Return MeasureWrappedItems(Size.X).Y
+                If ItemsOrientation = Orientation.Horizontal Then Return _itemHeight
+                Return If(_measuredContentHeight > 0, _measuredContentHeight, _items.Count * Math.Max(_itemHeight, estimatedTemplateHeight))
             End Get
         End Property
 
@@ -735,6 +737,25 @@ Namespace [Shared].Drawing.UI.Input
         Private _itemHeight As Single = 24.0F
         Private _scrollOffset As Single = 0
         Private _selectionColor As Color = New Color(60, 100, 60)
+        Private _measuredContentHeight As Single
+        Private ReadOnly _verticalTrack As RectangleElement
+        Private ReadOnly _verticalThumb As RectangleElement
+        Private _verticalDragOffset As Single
+        Private _verticalScrollBarVisibility As Integer = 1
+        Private Const VerticalScrollBarWidth As Single = 12
+
+        ' Matches the ScrollViewer visibility values: Disabled, Auto, Hidden, Visible.
+        Public Property VerticalScrollBarVisibility As Integer
+            Get
+                Return _verticalScrollBarVisibility
+            End Get
+            Set(value As Integer)
+                If value < 0 OrElse value > 3 Then Throw New ArgumentOutOfRangeException(NameOf(value))
+                If value = _verticalScrollBarVisibility Then Return
+                _verticalScrollBarVisibility = value
+                Invalidate()
+            End Set
+        End Property
 
         Public Event SelectionChanged(sender As ListBox, selectedIndex As Integer)
 
@@ -798,13 +819,42 @@ Namespace [Shared].Drawing.UI.Input
             Size = New Vector2(200, 150)
             Clip = True
             VirtualizationViewport = Me
+            _verticalTrack = New RectangleElement(scene, newSpritebatch:=False) With {
+                .BackgroundColor = New Color(38, 55, 57), .zIndex = Integer.MaxValue - 1, .isVisible = False
+            }
+            _verticalThumb = New RectangleElement(scene, newSpritebatch:=False) With {
+                .BackgroundColor = New Color(126, 167, 172), .zIndex = Integer.MaxValue, .isVisible = False
+            }
+            Children.Add(_verticalTrack)
+            Children.Add(_verticalThumb)
+            AddHandler _verticalThumb.MouseLeftDown, Sub(p)
+                                                          _verticalDragOffset = _scrollOffset
+                                                          scene.CapturePointer(_verticalThumb)
+                                                      End Sub
+            AddHandler _verticalThumb.MouseLeftUp, Sub(p) scene.ReleasePointerCapture(_verticalThumb)
+            AddHandler _verticalThumb.MouseDrag, Sub(current, start)
+                                                      Dim travel = _verticalTrack.Size.Y - _verticalThumb.Size.Y
+                                                      If travel > 0 AndAlso scene.CapturedPointerElement Is _verticalThumb Then
+                                                          ScrollToOffset(_verticalDragOffset + (current.Y - start.Y) * MaximumScrollOffset() / travel)
+                                                      End If
+                                                  End Sub
+            AddHandler _verticalTrack.MouseLeftDown, Sub(p)
+                                                          Dim direction = If(p.Y + _verticalTrack.Position.Y < _verticalThumb.Position.Y, -1, 1)
+                                                          ScrollToOffset(_scrollOffset + direction * _verticalTrack.Size.Y)
+                                                      End Sub
             AddHandler MouseWheel, AddressOf HandleMouseWheel
         End Sub
 
         Private Sub HandleMouseWheel(delta As Integer, point As Point)
             If Not CanConsumeMouseWheel(delta) Then Return
-            _scrollOffset = Math.Clamp(_scrollOffset - delta / 120.0F * _itemHeight * 3, 0.0F, MaximumScrollOffset())
-            Invalidate()
+            ScrollToOffset(_scrollOffset - delta / 120.0F * _itemHeight * 3)
+        End Sub
+
+        Private Sub ScrollToOffset(value As Single)
+            Dim offset = Math.Clamp(value, 0.0F, MaximumScrollOffset())
+            If _scrollOffset = offset Then Return
+            _scrollOffset = offset
+            Scene.RequestRender()
         End Sub
 
         Protected Friend Overrides Function CanConsumeMouseWheel(delta As Integer) As Boolean
@@ -812,11 +862,13 @@ Namespace [Shared].Drawing.UI.Input
         End Function
 
         Private Function MaximumScrollOffset() As Single
+            If _verticalScrollBarVisibility = 0 Then Return 0
             Return Math.Max(0.0F, ContentHeight - Math.Max(0.0F, Size.Y - HeaderOffset))
         End Function
 
         Public Sub AddItem(item As String)
             _items.Add(item)
+            If _measuredContentHeight > 0 Then _measuredContentHeight += _itemHeight
             AppendItemVisual(_items.Count - 1)
             If WrapItems Then RaiseEvent WrappedItemsExtentChanged()
             ' Child insertion invalidates the list. Resolve the whole batch on
@@ -842,6 +894,7 @@ Namespace [Shared].Drawing.UI.Input
 
         Private Sub RebuildItems()
             selectedIndices.RemoveWhere(Function(index) index >= _items.Count)
+            _measuredContentHeight = 0
             deferredItemLayout += 1
             Try
             ' Clear existing elements
@@ -898,13 +951,18 @@ Namespace [Shared].Drawing.UI.Input
         End Sub
 
         Protected Overrides Sub AlignChildren()
-            If deferredItemLayout > 0 Then Return
+            If deferredItemLayout > 0 OrElse _verticalTrack Is Nothing Then Return
+            Dim viewportHeight = Math.Max(0.0F, Size.Y - HeaderOffset)
+            Dim trackWidth = Math.Min(VerticalScrollBarWidth, Math.Max(0.0F, Size.X))
+            Dim showBar = ShouldShowVerticalScrollBar(viewportHeight)
+            Dim itemsWidth = Math.Max(0.0F, Size.X - If(showBar AndAlso Not WrapItems, trackWidth, 0.0F))
+            _scrollOffset = Math.Clamp(_scrollOffset, 0.0F, MaximumScrollOffset())
             If _headerVisual IsNot Nothing Then
                 _headerVisual.Position = Position
-                _headerVisual.Size = New Vector2(Size.X, HeaderHeight)
+                _headerVisual.Size = New Vector2(itemsWidth, HeaderHeight)
             End If
             Dim top As Single
-            Dim rowWidth = If(WrapItems, WrappedItemWidth(Size.X), If(ItemsOrientation = Orientation.Horizontal, ItemWidth, Size.X))
+            Dim rowWidth = If(WrapItems, WrappedItemWidth(Size.X), If(ItemsOrientation = Orientation.Horizontal, ItemWidth, itemsWidth))
             Dim virtualTemplates = HasVirtualTemplates
             Dim attached = Not virtualTemplates OrElse (Scene IsNot Nothing AndAlso Scene.Elements.Contains(Me))
             Dim ancestor = Parent
@@ -952,7 +1010,35 @@ Namespace [Shared].Drawing.UI.Input
                 item.Size = New Vector2(rowWidth, height)
                 top += height
             Next
-            If pendingTemplates Then Scene.RequestRender()
+            If Not WrapItems AndAlso ItemsOrientation = Orientation.Vertical Then _measuredContentHeight = top
+            Dim correctedOffset = Math.Clamp(_scrollOffset, 0.0F, MaximumScrollOffset())
+            Dim correctedVisible = ShouldShowVerticalScrollBar(viewportHeight)
+            UpdateVerticalScrollBar(viewportHeight, trackWidth, correctedVisible)
+            If pendingTemplates OrElse correctedOffset <> _scrollOffset OrElse correctedVisible <> showBar Then Scene.RequestRender()
+            _scrollOffset = correctedOffset
+        End Sub
+
+        Private Function ShouldShowVerticalScrollBar(viewportHeight As Single) As Boolean
+            Return viewportHeight > 0 AndAlso Size.X > 0 AndAlso
+                (_verticalScrollBarVisibility = 3 OrElse (_verticalScrollBarVisibility = 1 AndAlso ContentHeight > viewportHeight))
+        End Function
+
+        Private Sub UpdateVerticalScrollBar(viewportHeight As Single, trackWidth As Single, show As Boolean)
+            _verticalTrack.isVisible = show
+            _verticalThumb.isVisible = show
+            If Not show Then Return
+
+            Dim maximum = MaximumScrollOffset()
+            Dim positionOnTrack = New Vector2(Position.X + Size.X - trackWidth, Position.Y + HeaderOffset)
+            Dim thumbHeight = If(maximum > 0, Math.Clamp(viewportHeight * viewportHeight / ContentHeight,
+                Math.Min(20.0F, viewportHeight), viewportHeight), viewportHeight)
+            Dim thumbOffset = If(maximum > 0, Math.Clamp(_scrollOffset / maximum, 0.0F, 1.0F) * (viewportHeight - thumbHeight), 0.0F)
+            _verticalTrack.Position = positionOnTrack
+            _verticalTrack.Size = New Vector2(trackWidth, viewportHeight)
+            _verticalThumb.Position = positionOnTrack + New Vector2(0, thumbOffset)
+            _verticalThumb.Size = New Vector2(trackWidth, thumbHeight)
+            _verticalTrack.isMouseBypassEnabled = maximum <= 0
+            _verticalThumb.isMouseBypassEnabled = maximum <= 0
         End Sub
 
         Public Sub ScrollIntoView(index As Integer)
@@ -967,7 +1053,7 @@ Namespace [Shared].Drawing.UI.Input
                 Dim viewportHeight = Math.Max(0.0F, Size.Y - HeaderOffset)
                 Dim height = If(index < _itemElements.Count, _itemElements(index).Size.Y, _itemHeight)
                 If top + height > _scrollOffset + viewportHeight Then _scrollOffset = top + height - viewportHeight
-                _scrollOffset = Math.Max(0, Math.Min(_scrollOffset, Math.Max(0, ContentHeight - viewportHeight)))
+                _scrollOffset = Math.Clamp(_scrollOffset, 0.0F, MaximumScrollOffset())
                 AlignChildren()
             Finally
                 scrollingItemIntoView = wasScrolling

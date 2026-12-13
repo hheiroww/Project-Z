@@ -133,12 +133,15 @@ public class ScrollViewer : HostedContentControl
     public static readonly DependencyProperty CanContentScrollProperty = DependencyProperty.RegisterAttached(nameof(CanContentScroll), typeof(bool), typeof(ScrollViewer), new(false));
     static void ApplyScrollPolicy(DependencyObject target, DependencyPropertyChangedEventArgs args)
     {
+        int visibility = (int)(ScrollBarVisibility)args.NewValue!;
         if (target is ScrollViewer viewer)
         {
             var native = (Native.ScrollViewer)viewer.NativeElement;
-            if (args.Property == HorizontalScrollBarVisibilityProperty) native.HorizontalScrollBarVisibility = (int)(ScrollBarVisibility)args.NewValue!;
-            else native.VerticalScrollBarVisibility = (int)(ScrollBarVisibility)args.NewValue!;
+            if (args.Property == HorizontalScrollBarVisibilityProperty) native.HorizontalScrollBarVisibility = visibility;
+            else native.VerticalScrollBarVisibility = visibility;
         }
+        else if (target is ListBox list && args.Property == VerticalScrollBarVisibilityProperty)
+            ((Native.ListBox)list.NativeElement).VerticalScrollBarVisibility = visibility;
     }
     public static void SetHorizontalScrollBarVisibility(DependencyObject target, ScrollBarVisibility value) => target.SetValue(HorizontalScrollBarVisibilityProperty, value);
     public static ScrollBarVisibility GetHorizontalScrollBarVisibility(DependencyObject target) => (ScrollBarVisibility)target.GetValue(HorizontalScrollBarVisibilityProperty)!;
