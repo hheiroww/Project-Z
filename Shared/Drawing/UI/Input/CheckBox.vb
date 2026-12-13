@@ -27,7 +27,7 @@ Namespace [Shared].Drawing.UI.Input
             Set(value As Boolean?)
                 Dim oldValue = _IsChecked
                 _IsChecked = value
-                If oldValue <> _IsChecked Then
+                If Not Nullable.Equals(oldValue, _IsChecked) Then
                     UpdateCheckVisual()
                     RaiseEvent CheckedChanged(oldValue, _IsChecked)
                     If _IsChecked = True Then
@@ -141,6 +141,8 @@ Namespace [Shared].Drawing.UI.Input
         ''' Size of the checkbox box.
         ''' </summary>
         Public Property BoxSize As Single = 18.0F
+        Public Property VerticalTextAlignment As VerticalAlignment = VerticalAlignment.Center
+        Public Property UseWpfLayout As Boolean
 
 #End Region
 
@@ -174,6 +176,7 @@ Namespace [Shared].Drawing.UI.Input
         Private CheckBoxBackground As RectangleElement
         Private CheckMark As TextElement
         Private ContentText As TextElement
+        Private WpfGlyph As CheckBoxGlyph
 
 #End Region
 
@@ -226,6 +229,8 @@ Namespace [Shared].Drawing.UI.Input
             Children.Add(CheckBoxBorder)
             Children.Add(CheckBoxBackground)
             Children.Add(CheckMark)
+            WpfGlyph = New CheckBoxGlyph(Scene, Me) With {.isMouseBypassEnabled = True, .isVisible = False}
+            Children.Add(WpfGlyph)
             Children.Add(ContentText)
             AddHandler Me.MouseLeftClick, AddressOf OnClick
             UpdateLayout()
@@ -236,8 +241,17 @@ Namespace [Shared].Drawing.UI.Input
 #Region "Methods"
 
         Private Sub OnClick(p As Point)
+            If Not isEnabled Then Return
             If IsThreeState Then
-                If _IsChecked Is Nothing Then
+                If UseWpfLayout Then
+                    If Not _IsChecked.HasValue Then
+                        IsChecked = False
+                    ElseIf _IsChecked.Value Then
+                        IsChecked = Nothing
+                    Else
+                        IsChecked = True
+                    End If
+                ElseIf _IsChecked Is Nothing Then
                     IsChecked = True
                 ElseIf _IsChecked = True Then
                     IsChecked = False
@@ -252,6 +266,10 @@ Namespace [Shared].Drawing.UI.Input
         Private Sub UpdateLayout() Handles Me.RectangleChanged
             ' Skip if child elements are not yet initialized
             If CheckBoxBorder Is Nothing Then Return
+            If UseWpfLayout Then
+                ArrangeWpfContent()
+                Return
+            End If
 
             Dim borderThickness As Single = 2.0F
 
@@ -272,6 +290,81 @@ Namespace [Shared].Drawing.UI.Input
             ContentText.Size = textSize
         End Sub
 
+        Friend Function MeasureContent() As Vector2
+            Dim caption = Scene.MeasureText(ContentText.Font, Content)
+            Dim gap = If(String.IsNullOrEmpty(Content), 0.0F, 8.0F)
+            Return New Vector2(BoxSize + gap + caption.X, Math.Max(BoxSize, caption.Y))
+        End Function
+
+        Private Sub ArrangeWpfContent()
+            Dim contentHeight = Math.Max(0.0F, Size.Y - Padding.Top - Padding.Bottom)
+            Dim contentWidth = Math.Max(0.0F, Size.X - Padding.Left - Padding.Right)
+            Dim actualBoxSize = Math.Min(BoxSize, Math.Min(contentHeight, contentWidth))
+            Dim start = Position + New Vector2(Padding.Left, Padding.Top)
+            CheckBoxBorder.Position = start + New Vector2(0, (contentHeight - actualBoxSize) / 2)
+            CheckBoxBorder.Size = New Vector2(actualBoxSize)
+            CheckBoxBorder.CornerRadii = CornerRadii
+            CheckBoxBorder.BorderBrush = BorderBrush
+            CheckBoxBorder.BorderColor = If(BorderColor = Color.Transparent, BoxBorderColor, BorderColor)
+            CheckBoxBorder.BorderThickness = If(BorderThickness > 0, BorderThickness, 1)
+            CheckBoxBorder.BackgroundBrush = If(_IsChecked.GetValueOrDefault(), Nothing, BackgroundBrush)
+            CheckBoxBorder.BackgroundColor = If(_IsChecked.GetValueOrDefault(), CheckedBackgroundColor,
+                If(BackgroundColor = Color.Transparent, New Color(30, 30, 30), BackgroundColor))
+            CheckBoxBackground.isVisible = False
+            CheckMark.isVisible = False
+            WpfGlyph.Position = CheckBoxBorder.Position
+            WpfGlyph.Size = CheckBoxBorder.Size
+            WpfGlyph.isVisible = Not _IsChecked.HasValue OrElse _IsChecked.Value
+
+            Dim captionOffset = actualBoxSize + 8.0F
+            Dim captionSize = Scene.MeasureText(ContentText.Font, Content)
+            Dim captionWidth = Math.Max(0.0F, contentWidth - captionOffset)
+            Dim captionHeight = Math.Min(contentHeight, captionSize.Y)
+            Dim freeHeight = contentHeight - captionHeight
+            Dim captionTop = If(VerticalTextAlignment = VerticalAlignment.Top, 0.0F,
+                If(VerticalTextAlignment = VerticalAlignment.Bottom, freeHeight, freeHeight / 2))
+            ContentText.Padding = New Thickness(0)
+            ContentText.TextWrapping = TextWrapping.NoWrap
+            ContentText.Clip = True
+            ContentText.Position = start + New Vector2(captionOffset, captionTop)
+            ContentText.Size = New Vector2(captionWidth, captionHeight)
+        End Sub
+
+        Protected Friend Overrides Sub Draw(gameTime As GameTime)
+            If Not UseWpfLayout Then
+                MyBase.Draw(gameTime)
+                Return
+            End If
+            DrawFocusIndicator()
+        End Sub
+
+        Private NotInheritable Class CheckBoxGlyph
+            Inherits RectangleElement
+            Private ReadOnly owner As CheckBox
+
+            Public Sub New(scene As Scene, owner As CheckBox)
+                MyBase.New(scene, owner.spriteBatch.SpriteBatch)
+                Me.owner = owner
+            End Sub
+
+            Protected Friend Overrides Sub Draw(gameTime As GameTime)
+                If Size.X <= 0 Then Return
+                If owner.IsChecked.GetValueOrDefault() Then
+                    Dim elbow = Position + Size * New Vector2(0.42F, 0.68F)
+                    Stroke(Position + Size * New Vector2(0.23F, 0.49F), elbow)
+                    Stroke(elbow, Position + Size * New Vector2(0.77F, 0.33F))
+                ElseIf Not owner.IsChecked.HasValue Then
+                    Stroke(Position + Size * New Vector2(0.27F, 0.5F), Position + Size * New Vector2(0.73F, 0.5F))
+                End If
+            End Sub
+
+            Private Sub Stroke(start As Vector2, finish As Vector2)
+                Dim delta = finish - start
+                spriteBatch.Draw(Texture, start, Nothing, ApplyOpacity(owner.CheckColor), CSng(Math.Atan2(delta.Y, delta.X)),
+                    New Vector2(0, 0.5F), New Vector2(delta.Length(), Size.X / 9), SpriteEffects.None, 0)
+            End Sub
+        End Class
+
         Protected Overrides Sub AlignChildren()
             UpdateLayout()
         End Sub
@@ -279,6 +372,11 @@ Namespace [Shared].Drawing.UI.Input
         Private Sub UpdateCheckVisual()
             ' Skip if child elements are not yet initialized
             If CheckMark Is Nothing Then Return
+            If UseWpfLayout Then
+                ArrangeWpfContent()
+                Scene.RequestRender()
+                Return
+            End If
 
             If _IsChecked = True Then
                 CheckMark.isVisible = True

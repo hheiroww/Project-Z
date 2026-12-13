@@ -81,6 +81,8 @@ public static class NativeMarkup
         foreach (var attr in element.Attributes().Where(a => !a.IsNamespaceDeclaration))
         {
             if (attr.Name == x + "Key" || attr.Name == x + "Name" && element.Name.LocalName != "Style") continue;
+            if (element.Name.LocalName == "ControlTemplate" && attr.Name.NamespaceName == "urn:projectz:import" &&
+                attr.Name.LocalName is "SliderThumbSize" or "SliderThumbRound") continue;
             if (!Attributes[element.Name.LocalName].Contains(attr.Name.LocalName)) yield return (attr, "Unsupported native markup property " + element.Name.LocalName + "." + attr.Name.LocalName);
             if (attr.Value.StartsWith('{') && attr.Value!="{x:Null}" && !((element.Name.LocalName is "Style" or "ControlTemplate") && attr.Name.LocalName == "TargetType" && attr.Value.StartsWith("{x:Type ")) && !attr.Value.StartsWith("{StaticResource ") && !attr.Value.StartsWith("{Binding"))
                 yield return (attr, "Unsupported native markup expression " + attr.Value);
@@ -158,6 +160,7 @@ public static class NativeMarkup
                 bool supported = property switch
                 {
                     "Background" => value.Name.LocalName is "SolidColorBrush" or "LinearGradientBrush" or "RadialGradientBrush",
+                    "Foreground" when type == "ProgressBar" => value.Name.LocalName is "SolidColorBrush" or "LinearGradientBrush" or "RadialGradientBrush",
                     "Effect" => value.Name.LocalName is "BlurEffect" or "DropShadowEffect" or "CompiledShaderEffect",
                     "RenderTransform" => value.Name.LocalName == "RotateTransform",
                     "Clip" => value.Name.LocalName == "RectangleGeometry",

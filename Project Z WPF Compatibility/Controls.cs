@@ -89,13 +89,26 @@ public partial class Control : FrameworkElement
     [System.Diagnostics.CodeAnalysis.AllowNull]
     public Media.Brush Foreground
     {
-        get { if(foreground==null) Foreground=new Media.SolidColorBrush(Media.Color.FromNative((Microsoft.Xna.Framework.Color)(NativeElement.GetType().GetProperty("ForegroundColor")?.GetValue(NativeElement) ?? Microsoft.Xna.Framework.Color.White))); return foreground!; }
+        get
+        {
+            if (foreground != null) return foreground;
+            if (NativeElement is Native.ProgressBar progress)
+            {
+                if (progress.FillBrush is { } gradient) return Media.GradientBrush.Wrap(gradient);
+                return new Media.SolidColorBrush(Media.Color.FromNative(progress.FillColor));
+            }
+            Foreground = new Media.SolidColorBrush(Media.Color.FromNative((Microsoft.Xna.Framework.Color)(NativeElement.GetType().GetProperty("ForegroundColor")?.GetValue(NativeElement) ?? Microsoft.Xna.Framework.Color.White)));
+            return foreground!;
+        }
         set
         {
-            if(value is not null and not Media.SolidColorBrush) throw new NotSupportedException("Vector text requires a solid foreground brush.");
+            if (value is not null and not Media.SolidColorBrush && !(NativeElement is Native.ProgressBar && value is Media.GradientBrush))
+                throw new NotSupportedException("Vector text requires a solid foreground brush.");
             if(foreground!=null) foreground.PropertyChanged-=ForegroundChanged;
             foreground=value;
-            if(value!=null) {value.AnimationScene=NativeElement.OwnerScene;value.PropertyChanged+=ForegroundChanged;}
+            if (value is Media.GradientBrush gradient) gradient.UseScene(NativeElement.OwnerScene);
+            else if (value != null) value.AnimationScene = NativeElement.OwnerScene;
+            if (value != null) value.PropertyChanged += ForegroundChanged;
             ApplyForeground();Changed(nameof(Foreground));
         }
     }
@@ -103,6 +116,14 @@ public partial class Control : FrameworkElement
     void ApplyForeground()
     {
         var color=(foreground as Media.SolidColorBrush)?.RenderColor??Microsoft.Xna.Framework.Color.Transparent;
+        if (NativeElement is Native.ProgressBar progress)
+        {
+            progress.FillBrush = (foreground as Media.GradientBrush)?.Native;
+            progress.FillColor = color;
+            progress.FillGradientStops.Clear();
+            progress.OwnerScene.RequestRender();
+            return;
+        }
         var property=NativeElement.GetType().GetProperty("ForegroundColor");
         if(property!=null) property.SetValue(NativeElement,color);
         else
@@ -569,6 +590,8 @@ public class CheckBox : ButtonBase
     public CheckBox() : this(new Native.CheckBox(Application.Current.ControlScene)) { }
     internal CheckBox(SceneElement native) : base(native)
     {
+        ((Native.CheckBox)native).UseWpfLayout = true;
+        ApplyFont();
         Listen("CheckedChanged", _ => Changed(nameof(IsChecked)));
         Listen("Checked", _ => Emit("Checked", Args())); Listen("Unchecked", _ => Emit("Unchecked", Args())); Listen("Indeterminate", _ => Emit("Indeterminate", Args()));
     }

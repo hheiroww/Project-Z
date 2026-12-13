@@ -155,7 +155,7 @@ Namespace [Shared].Drawing.UI.Primitives
             Next
         End Sub
 
-        Private Sub DrawFocusIndicator()
+        Protected Sub DrawFocusIndicator()
             If Not isSelected OrElse Not CanSelect Then Return
             If Texture Is Nothing Then Texture = Content.Textures.GetSharedWhiteTexture(Scene.graphicsDevice)
             Dim r = Rectangle

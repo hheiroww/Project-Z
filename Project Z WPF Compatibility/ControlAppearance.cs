@@ -33,7 +33,7 @@ public partial class Control
     public Media.FontFamily FontFamily { get => family; set { ArgumentNullException.ThrowIfNull(value); family = value; ApplyFont(); } }
     public double FontSize { get => fontSize; set { if (!double.IsFinite(value) || value <= 0) throw new ArgumentOutOfRangeException(nameof(value)); fontSize = value; ApplyFont(); } }
     public FontWeight FontWeight { get => weight; set { weight = value; ApplyFont(); } }
-    void ApplyFont()
+    protected void ApplyFont()
     {
         Dispatcher.VerifyAccess();
         var name = ContentContainer.SystemFontName(family.Source, weight.ToOpenTypeWeight(), (float)(fontSize * .75));

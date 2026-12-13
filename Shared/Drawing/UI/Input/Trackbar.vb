@@ -127,10 +127,11 @@ Namespace [Shared].Drawing.UI.Input
             SliderBar.Size = New Vector2(Size.Y / 4)
 
             ' Slider
-            Slider.Size = New Vector2(16, Math.Max(16, Size.Y))
+            Slider.Size = If(templateThumbSize, New Vector2(16, Math.Max(16, Size.Y)))
             Dim TranslatedX As Double = Animations.DoubleAnimation.Interpolate(Value, MinimumValue, MaximumValue, 0, Size.X - (Slider.Size.X + Padding.Left + Padding.Right))
             If Double.IsNaN(TranslatedX) Then TranslatedX = 0
-            Slider.Margin = New Thickness(CInt(TranslatedX), CInt(Slider.Size.Y / 2 - Size.Y / 2), 0, 0)
+            Dim topMargin = If(templateThumbSize.HasValue, 0, CInt(Slider.Size.Y / 2 - Size.Y / 2))
+            Slider.Margin = New Thickness(CInt(TranslatedX), topMargin, 0, 0)
 
             ' Display Text
             If DisplayText.isVisible Then
@@ -140,6 +141,15 @@ Namespace [Shared].Drawing.UI.Input
                 DisplayText.Text = DisplayString
             End If
 
+        End Sub
+
+        Private templateThumbSize As Vector2?
+
+        Friend Sub SetTemplateThumb(size As Vector2, rounded As Boolean)
+            templateThumbSize = size
+            Slider.VerticalAlign = VerticalAlignment.Center
+            If rounded Then Slider.CornerRadius = size.X / 2
+            SetInternalChildProperties()
         End Sub
 
 #End Region

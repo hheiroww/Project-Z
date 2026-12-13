@@ -644,7 +644,19 @@ Namespace [Shared].Drawing.UI.Input
         Public Property ItemsOrientation As Orientation = Orientation.Vertical
         Public Property WrapItems As Boolean
         Public Property ItemWidth As Single = 100.0F
+        Public Property MeasureWrappedTemplateWidth As Boolean
+        Public Property MeasureWrappedTemplateHeight As Boolean
+        Private measuredWrappedSlots As WrappedSlot() = Array.Empty(Of WrappedSlot)()
         Friend Event WrappedItemsExtentChanged()
+        Private Structure WrappedSlot
+            Public Location As Vector2
+            Public Size As Vector2
+        End Structure
+        Private ReadOnly Property HasMeasuredWrappedTemplates As Boolean
+            Get
+                Return WrapItems AndAlso ItemVisualFactory IsNot Nothing AndAlso (MeasureWrappedTemplateWidth OrElse MeasureWrappedTemplateHeight)
+            End Get
+        End Property
         Private ReadOnly Property HeaderOffset As Single
             Get
                 Return If(_headerVisual Is Nothing, 0.0F, HeaderHeight)
@@ -652,6 +664,7 @@ Namespace [Shared].Drawing.UI.Input
         End Property
         Private Function ItemLocation(index As Integer) As Vector2
             If WrapItems Then
+                If HasMeasuredWrappedTemplates AndAlso index < measuredWrappedSlots.Length Then Return measuredWrappedSlots(index).Location
                 Dim columns = WrappedColumns(Size.X)
                 Return New Vector2((index Mod columns) * WrappedItemWidth(Size.X), (index \ columns) * _itemHeight)
             End If
@@ -673,13 +686,37 @@ Namespace [Shared].Drawing.UI.Input
 
         Friend Function MeasureWrappedItems(availableWidth As Single) As Vector2
             If _items.Count = 0 Then Return Vector2.Zero
+            If HasMeasuredWrappedTemplates Then Return ComputeMeasuredWrap(availableWidth)
             Dim columns = WrappedColumns(availableWidth)
             Dim rows = ((_items.Count - 1) \ columns) + 1
             Return New Vector2(columns * WrappedItemWidth(availableWidth), rows * _itemHeight)
         End Function
+        Private Function ComputeMeasuredWrap(availableWidth As Single, Optional slots As WrappedSlot() = Nothing) As Vector2
+            Dim limit = Math.Max(1.0F, availableWidth)
+            Dim defaultWidth = WrappedItemWidth(limit)
+            Dim measureWidth = If(MeasureWrappedTemplateWidth, limit, defaultWidth)
+            Dim left As Single, top As Single, rowHeight As Single, usedWidth As Single
+            For index = 0 To _itemElements.Count - 1
+                Dim view = _itemElements(index).Children.FirstOrDefault()
+                Dim desired = If(view?.ImportedMeasure Is Nothing, New Vector2(defaultWidth, _itemHeight), view.ImportedMeasure.Invoke(measureWidth))
+                Dim width = If(MeasureWrappedTemplateWidth AndAlso Single.IsFinite(desired.X), Math.Max(1.0F, desired.X), defaultWidth)
+                Dim height = If(MeasureWrappedTemplateHeight AndAlso Single.IsFinite(desired.Y), Math.Max(1.0F, desired.Y), _itemHeight)
+                If left > 0 AndAlso left + width > limit Then
+                    top += rowHeight
+                    left = 0
+                    rowHeight = 0
+                End If
+                If slots IsNot Nothing Then slots(index) = New WrappedSlot With {.Location = New Vector2(left, top), .Size = New Vector2(width, height)}
+                left += width
+                usedWidth = Math.Max(usedWidth, left)
+                rowHeight = Math.Max(rowHeight, height)
+            Next
+            Return New Vector2(usedWidth, top + rowHeight)
+        End Function
         Private ReadOnly Property ContentHeight As Single
             Get
                 If _items.Count = 0 Then Return 0
+                If HasMeasuredWrappedTemplates Then Return _measuredContentHeight
                 If WrapItems Then Return MeasureWrappedItems(Size.X).Y
                 If ItemsOrientation = Orientation.Horizontal Then Return _itemHeight
                 Return If(_measuredContentHeight > 0, _measuredContentHeight, _items.Count * Math.Max(_itemHeight, estimatedTemplateHeight))
@@ -952,6 +989,11 @@ Namespace [Shared].Drawing.UI.Input
 
         Protected Overrides Sub AlignChildren()
             If deferredItemLayout > 0 OrElse _verticalTrack Is Nothing Then Return
+            Dim measuredWrap = HasMeasuredWrappedTemplates
+            If measuredWrap Then
+                If measuredWrappedSlots.Length <> _itemElements.Count Then ReDim measuredWrappedSlots(_itemElements.Count - 1)
+                _measuredContentHeight = ComputeMeasuredWrap(Size.X, measuredWrappedSlots).Y
+            End If
             Dim viewportHeight = Math.Max(0.0F, Size.Y - HeaderOffset)
             Dim trackWidth = Math.Min(VerticalScrollBarWidth, Math.Max(0.0F, Size.X))
             Dim showBar = ShouldShowVerticalScrollBar(viewportHeight)
@@ -980,7 +1022,8 @@ Namespace [Shared].Drawing.UI.Input
             Dim pendingTemplates = False
             For index = 0 To _itemElements.Count - 1
                 Dim item = _itemElements(index)
-                Dim height = If(virtualTemplates, Math.Max(_itemHeight, estimatedTemplateHeight), _itemHeight)
+                Dim height = If(measuredWrap, measuredWrappedSlots(index).Size.Y, If(virtualTemplates, Math.Max(_itemHeight, estimatedTemplateHeight), _itemHeight))
+                Dim width = If(measuredWrap, measuredWrappedSlots(index).Size.X, rowWidth)
                 Dim nearViewport = attached AndAlso top + height >= _scrollOffset - 64 AndAlso top <= _scrollOffset + Size.Y + 64
                 If virtualTemplates AndAlso nearViewport AndAlso item.Children.Count = 0 Then
                     If scrollingItemIntoView OrElse templateMilliseconds < TemplateBudgetMilliseconds Then
@@ -1003,11 +1046,11 @@ Namespace [Shared].Drawing.UI.Input
                         If Single.IsFinite(desired.Y) Then height = Math.Max(_itemHeight, desired.Y)
                         If virtualTemplates Then estimatedTemplateHeight = height
                     End If
-                    If view.ImportedMeasure IsNot Nothing Then view.Size = New Vector2(rowWidth, height)
+                    If view.ImportedMeasure IsNot Nothing Then view.Size = New Vector2(width, height)
                 End If
                 Dim location = If(WrapItems OrElse ItemsOrientation = Orientation.Horizontal, ItemLocation(index), New Vector2(0, top))
                 item.Position = Position + location + New Vector2(0, HeaderOffset - _scrollOffset)
-                item.Size = New Vector2(rowWidth, height)
+                item.Size = New Vector2(width, height)
                 top += height
             Next
             If Not WrapItems AndAlso ItemsOrientation = Orientation.Vertical Then _measuredContentHeight = top

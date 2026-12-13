@@ -91,7 +91,7 @@ Namespace [Shared].Drawing.UI.Input
             End Get
             Set(value As Color)
                 _FillColor = value
-                ProgressFill.BackgroundColor = _FillColor
+                Scene.RequestRender()
             End Set
         End Property
         Private _FillColor As New Color(0, 120, 215)
@@ -100,6 +100,8 @@ Namespace [Shared].Drawing.UI.Input
         Public Property FillGradientStops As New List(Of ProgressGradientStop)()
         Public Property GradientStart As Vector2 = Vector2.Zero
         Public Property GradientEnd As Vector2 = Vector2.UnitX
+        Public Property FillBrush As XamlGradientBrush
+        Private ReadOnly solidFillBrush As New XamlGradientBrush With {.PremultipliedStops = True}
         Private gradientTexture As Texture2D
         Private gradientKey As String
 
@@ -122,19 +124,24 @@ Namespace [Shared].Drawing.UI.Input
         ''' </summary>
         Public Shadows Property BorderColor As Color
             Get
-                Return _BorderColor
+                Return MyBase.BorderColor
             End Get
             Set(value As Color)
-                _BorderColor = value
-                BorderElement.BackgroundColor = _BorderColor
+                MyBase.BorderColor = value
             End Set
         End Property
-        Private _BorderColor As New Color(80, 80, 80)
 
         ''' <summary>
         ''' Gets or sets the border thickness.
         ''' </summary>
-        Public Shadows Property BorderThickness As Single = 1.0F
+        Public Shadows Property BorderThickness As Single
+            Get
+                Return MyBase.BorderThickness
+            End Get
+            Set(value As Single)
+                MyBase.BorderThickness = value
+            End Set
+        End Property
 
         ''' <summary>
         ''' Gets or sets whether to show the percentage text.
@@ -188,8 +195,6 @@ Namespace [Shared].Drawing.UI.Input
 
 #Region "Child Elements"
 
-        Private BorderElement As RectangleElement
-        Private ProgressFill As RectangleElement
         Private PercentageText As TextElement
 
         ' For indeterminate animation
@@ -217,17 +222,9 @@ Namespace [Shared].Drawing.UI.Input
 
         Private Sub Init()
             BackgroundColor = _TrackColor
-
-            ' Create child elements after base constructor has set Scene and spriteBatch
-            BorderElement = New RectangleElement(Scene, spriteBatch.SpriteBatch) With {
-                .isMouseBypassEnabled = True,
-                .BackgroundColor = _BorderColor
-            }
-
-            ProgressFill = New RectangleElement(Scene, spriteBatch.SpriteBatch) With {
-                .isMouseBypassEnabled = True,
-                .BackgroundColor = _FillColor
-            }
+            BorderColor = New Color(80, 80, 80)
+            BorderThickness = 1
+            solidFillBrush.Stops.Add(New XamlGradientStop())
 
             PercentageText = New TextElement(Scene, spriteBatch.SpriteBatch) With {
                 .isMouseBypassEnabled = True,
@@ -246,46 +243,18 @@ Namespace [Shared].Drawing.UI.Input
 #Region "Methods"
 
         Private Sub UpdateProgress() Handles Me.RectangleChanged
-            ' Skip if child elements are not yet initialized
-            If BorderElement Is Nothing Then Return
-
-            ' Update border
-            BorderElement.Position = Vector2.Zero
-            BorderElement.Size = Size
-
-            ' Calculate fill width
-            Dim innerX As Single = BorderThickness
-            Dim innerWidth As Single = Size.X - (BorderThickness * 2)
-            Dim innerHeight As Single = Size.Y - (BorderThickness * 2)
-
-            If _IsIndeterminate Then
-                ' Indeterminate: animated sliding bar
-                Dim barWidth As Single = innerWidth * _indeterminateWidth
-                ProgressFill.Position = New Vector2(innerX + _indeterminateOffset * innerWidth, BorderThickness)
-                ProgressFill.Size = New Vector2(barWidth, innerHeight)
-            Else
-                ' Determinate: fill based on value
-                Dim fillRatio As Single = CSng((_Value - _Minimum) / Math.Max(1, _Maximum - _Minimum))
-                fillRatio = Math.Max(0, Math.Min(1, fillRatio))
-                Dim fillWidth As Single = innerWidth * fillRatio
-
-                ProgressFill.Position = New Vector2(innerX, BorderThickness)
-                ProgressFill.Size = New Vector2(fillWidth, innerHeight)
-            End If
-            If _orientation = Layout.Orientation.Vertical Then
-                Dim ratio As Single = If(_IsIndeterminate, _indeterminateWidth, CSng(Math.Clamp((_Value - _Minimum) / Math.Max(1, _Maximum - _Minimum), 0, 1)))
-                Dim fillHeight As Single = innerHeight * ratio
-                ProgressFill.Position = New Vector2(innerX, BorderThickness + If(_IsIndeterminate, _indeterminateOffset * innerHeight, innerHeight - fillHeight))
-                ProgressFill.Size = New Vector2(innerWidth, fillHeight)
-            End If
-
-            ' Update percentage text
-            If _ShowPercentage AndAlso Not _IsIndeterminate Then
+            If PercentageText Is Nothing Then Return
+            PercentageText.isVisible = _ShowPercentage AndAlso Not _IsIndeterminate
+            If PercentageText.isVisible Then
                 PercentageText.Text = String.Format("{0:0}%", Percentage)
-                PercentageText.Position = New Vector2(
-                    (Size.X - PercentageText.Size.X) / 2.0F,
-                    (Size.Y - PercentageText.Size.Y) / 2.0F
-                )
+                PercentageText.Position = Position + (Size - PercentageText.Size) / 2
+            End If
+            Scene.RequestRender()
+        End Sub
+
+        Protected Overrides Sub AlignChildren()
+            If PercentageText IsNot Nothing AndAlso PercentageText.isVisible Then
+                PercentageText.Position = Position + (Size - PercentageText.Size) / 2
             End If
         End Sub
 
@@ -309,17 +278,33 @@ Namespace [Shared].Drawing.UI.Input
             Dim border = Math.Max(0, CInt(BorderThickness))
             Dim inner As New Rectangle(outer.X + border, outer.Y + border,
                                        Math.Max(0, outer.Width - border * 2), Math.Max(0, outer.Height - border * 2))
-            If border > 0 Then
-                spriteBatch.Draw(Texture, outer, ApplyOpacity(BorderColor))
-                spriteBatch.Draw(Texture, inner, ApplyOpacity(TrackColor))
-            End If
             If inner.Width = 0 OrElse inner.Height = 0 Then Return
             Dim start = If(IsIndeterminate, Math.Max(0.0F, _indeterminateOffset), 0.0F)
             Dim finish = If(IsIndeterminate, Math.Min(1.0F, _indeterminateOffset + _indeterminateWidth), CSng(Math.Clamp(Percentage / 100, 0, 1)))
-            Dim left = CInt(inner.Width * start)
-            Dim right = CInt(inner.Width * finish)
-            If right <= left Then Return
-            Dim destination As New Rectangle(inner.X + left, inner.Y, right - left, inner.Height)
+            If finish <= start Then Return
+            Dim vertical = _orientation = Layout.Orientation.Vertical
+            Dim left = If(vertical, 0, CInt(inner.Width * start))
+            Dim top = If(vertical, CInt(inner.Height * (1 - finish)), 0)
+            Dim right = If(vertical, inner.Width, CInt(inner.Width * finish))
+            Dim bottom = If(vertical, CInt(inner.Height * (1 - start)), inner.Height)
+            If right <= left OrElse bottom <= top Then Return
+            Dim destination As New Rectangle(inner.X + left, inner.Y + top, right - left, bottom - top)
+            Dim fill = FillBrush
+            If fill Is Nothing AndAlso FillGradientStops.Count = 0 AndAlso Not CornerRadii.IsEmpty Then
+                solidFillBrush.Stops(0).Color = FillColor
+                fill = solidFillBrush
+            End If
+            If fill IsNot Nothing Then
+                Dim rounded = New CornerRadii(Math.Max(0, CornerRadii.TopLeft - border), Math.Max(0, CornerRadii.TopRight - border),
+                    Math.Max(0, CornerRadii.BottomRight - border), Math.Max(0, CornerRadii.BottomLeft - border))
+                Dim surface = fill.GetTexture(Scene.graphicsDevice, inner.Width, inner.Height, rounded)
+                Dim sourceLeft = CInt(Fix(CDbl(left) * surface.Width / inner.Width))
+                Dim sourceTop = CInt(Fix(CDbl(top) * surface.Height / inner.Height))
+                Dim sourceRight = CInt(Math.Ceiling(CDbl(right) * surface.Width / inner.Width))
+                Dim sourceBottom = CInt(Math.Ceiling(CDbl(bottom) * surface.Height / inner.Height))
+                spriteBatch.Draw(surface, destination, New Rectangle(sourceLeft, sourceTop, sourceRight - sourceLeft, sourceBottom - sourceTop), ApplyOpacity(Color.White))
+                Return
+            End If
             If FillGradientStops.Count = 0 Then
                 spriteBatch.Draw(Texture, destination, ApplyOpacity(FillColor))
                 Return
@@ -342,7 +327,7 @@ Namespace [Shared].Drawing.UI.Input
                 gradientTexture.SetData(pixels)
                 gradientKey = key
             End If
-            spriteBatch.Draw(gradientTexture, destination, New Rectangle(left, 0, right - left, inner.Height), ApplyOpacity(Color.White))
+            spriteBatch.Draw(gradientTexture, destination, New Rectangle(left, top, right - left, bottom - top), ApplyOpacity(Color.White))
         End Sub
 
         Public Function SampleGradient(offset As Single) As Color
@@ -362,8 +347,7 @@ Namespace [Shared].Drawing.UI.Input
             If disposing Then
                 gradientTexture?.Dispose()
                 gradientTexture = Nothing
-                BorderElement?.Dispose()
-                ProgressFill?.Dispose()
+                solidFillBrush.Dispose()
             End If
             MyBase.Dispose(disposing)
         End Sub

@@ -356,7 +356,7 @@ Namespace [Shared].Drawing.Designer
 #Region "Element Parsing"
 
         Private Function ParseElement(xmlElement As XmlElement) As SceneElement
-            ApplyResourceStyle(xmlElement)
+            Dim template = ApplyResolvedStyle(xmlElement)
             Dim elementName As String = xmlElement.LocalName
 
             ' Check if we have a factory for this element
@@ -390,6 +390,9 @@ Namespace [Shared].Drawing.Designer
 
             ' Parse common properties
             ApplyCommonProperties(element, xmlElement)
+            If elementName = "Slider" AndAlso TypeOf element Is Trackbar Then
+                ApplySliderThumb(DirectCast(element, Trackbar), template)
+            End If
             ApplyXamlEffect(element, xmlElement)
             If TypeOf element Is RectangleElement Then
                 ApplyBackgroundBrush(DirectCast(element, RectangleElement), xmlElement)
@@ -481,9 +484,23 @@ Namespace [Shared].Drawing.Designer
                 Next
             End If
             Dim surface = TryCast(template.SelectSingleNode("*[local-name()='Border']"), XmlElement)
+            Dim hasDirectSurface = surface IsNot Nothing
+            If element.LocalName = "CheckBox" OrElse element.LocalName = "ProgressBar" Then
+                surface = If(surface, TryCast(template.SelectSingleNode("*[local-name()='Grid']/*[local-name()='Border']"), XmlElement))
+            End If
+            If element.LocalName = "ProgressBar" AndAlso Not element.HasAttribute("Foreground") AndAlso
+                BrushDeclaration(element, "Foreground") Is Nothing Then
+                Dim indicator = template.SelectSingleNode(".//*[@*[local-name()='Name']='PART_Indicator']")
+                Dim fill = TryCast(indicator?.SelectSingleNode(".//*[local-name()='Border.Background']/*[local-name()='LinearGradientBrush' or local-name()='RadialGradientBrush']"), XmlElement)
+                If fill IsNot Nothing Then
+                    Dim propertyNode = element.OwnerDocument.CreateElement(element.Prefix, "ProgressBar.Foreground", element.NamespaceURI)
+                    propertyNode.AppendChild(element.OwnerDocument.ImportNode(fill, True))
+                    element.AppendChild(propertyNode)
+                End If
+            End If
             Dim effectNode = surface?.SelectSingleNode("*[contains(local-name(), '.Effect')]")
             Dim existingEffect = element.SelectSingleNode("*[contains(local-name(), '.Effect')]")
-            If ImportedEventRouting AndAlso surface IsNot Nothing Then
+            If ImportedEventRouting AndAlso hasDirectSurface Then
                 Const xamlNamespace As String = "http://schemas.microsoft.com/winfx/2006/xaml"
                 Dim surfaceName = surface.GetAttribute("Name", xamlNamespace)
                 If surfaceName.Length = 0 Then surfaceName = GetAttributeString(surface, "Name", String.Empty)
@@ -1414,6 +1431,14 @@ End Function
             Return slider
         End Function
 
+        Private Sub ApplySliderThumb(slider As Trackbar, template As XmlElement)
+            If template Is Nothing Then Return
+            Const importer As String = "urn:projectz:import"
+            Dim size = ParseGradientPoint(template.GetAttribute("SliderThumbSize", importer), Vector2.Zero)
+            If Not Single.IsFinite(size.X) OrElse Not Single.IsFinite(size.Y) OrElse size.X <= 0 OrElse size.Y <= 0 Then Return
+            slider.SetTemplateThumb(size, size.X = size.Y AndAlso template.GetAttribute("SliderThumbRound", importer) = "true")
+        End Sub
+
         Private Function CreateProgressBar(xmlElement As XmlElement) As SceneElement
             Dim progressBar As New ProgressBar(_scene)
             progressBar.Minimum = GetAttributeDouble(xmlElement, "Minimum", 0)
@@ -1421,6 +1446,7 @@ End Function
             progressBar.Value = GetAttributeDouble(xmlElement, "Value", 0)
             progressBar.IsIndeterminate = GetAttributeBoolean(xmlElement, "IsIndeterminate", False)
             progressBar.FillColor = GetAttributeColor(xmlElement, "Foreground", progressBar.FillColor)
+            progressBar.FillBrush = ReadGradientBrush(xmlElement, "Foreground")
             progressBar.TrackColor = GetAttributeColor(xmlElement, "Background", progressBar.TrackColor)
             progressBar.BorderThickness = GetAttributeSingle(xmlElement, "BorderThickness", 0)
             Dim brush = TryCast(xmlElement.SelectSingleNode("*[local-name()='ProgressBar.Foreground']/*[local-name()='LinearGradientBrush']"), XmlElement)

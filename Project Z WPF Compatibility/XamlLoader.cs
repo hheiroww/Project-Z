@@ -302,6 +302,13 @@ public static class XamlLoader
                 list.WrapItems = panelNode.Name.LocalName == "WrapPanel";
                 if ((string?)panelNode.Attribute("ItemWidth") is { } itemWidth) list.ItemWidth = float.Parse(itemWidth, CultureInfo.InvariantCulture);
                 if ((string?)panelNode.Attribute("ItemHeight") is { } itemHeight) list.ItemHeight = float.Parse(itemHeight, CultureInfo.InvariantCulture);
+                if (node.Name.LocalName == "ItemsControl" && list.WrapItems)
+                {
+                    list.MeasureWrappedTemplateWidth = panelNode.Attribute("ItemWidth") == null;
+                    list.MeasureWrappedTemplateHeight = panelNode.Attribute("ItemHeight") == null;
+                    if (node.Attribute("Background") == null) list.BackgroundColor = Microsoft.Xna.Framework.Color.Transparent;
+                    if (node.Attribute("BorderThickness") == null) list.BorderThickness = 0;
+                }
             }
         }
         foreach (var item in documents) ((RichTextBox)wrappers[item.Owner]).Document = (Documents.FlowDocument)DocumentMarkup.Load(item.Document, child => LoadTemplate(new XElement(child), assembly, owner.XamlEventOwner, wrappers[item.Owner]));

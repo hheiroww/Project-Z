@@ -142,8 +142,8 @@ Namespace [Shared].Drawing.Designer
                 desired = ControlDesired(item, available, radio.CircleSize + 8 + textSize.X, Math.Max(28, textSize.Y))
             ElseIf TypeOf item Is CheckBox Then
                 Dim check = DirectCast(item, CheckBox)
-                Dim textSize = scene.MeasureText(check.Font, check.Content)
-                desired = ControlDesired(item, available, check.BoxSize + 8 + textSize.X, Math.Max(28, textSize.Y))
+                Dim content = check.MeasureContent()
+                desired = ControlDesired(item, available, content.X, content.Y)
             ElseIf TypeOf item Is Separator Then
                 desired = ControlDesired(item, available, 0, 1)
             ElseIf TypeOf item Is Trackbar OrElse TypeOf item Is ProgressBar Then
@@ -329,12 +329,24 @@ Namespace [Shared].Drawing.Designer
                 Dim childWidth = Math.Max(0, slotWidth - margin.Left - margin.Right)
                 Dim childHeight = Math.Max(0, slotHeight - margin.Top - margin.Bottom)
                 Dim ha = xml.GetAttribute("HorizontalAlignment"), va = xml.GetAttribute("VerticalAlignment")
-                If xml.HasAttribute("Width") OrElse (ha <> "" AndAlso ha <> "Stretch") Then childWidth = Math.Max(0, desired.X - margin.Left - margin.Right)
-                If xml.HasAttribute("Height") OrElse (va <> "" AndAlso va <> "Stretch") Then childHeight = Math.Max(0, desired.Y - margin.Top - margin.Bottom)
+                Dim fixedWidth = Single.IsFinite(Number(xml, "Width", Single.NaN))
+                Dim fixedHeight = Single.IsFinite(Number(xml, "Height", Single.NaN))
+                Dim stretchHorizontally = ha = "" OrElse ha = "Stretch"
+                Dim stretchVertically = va = "" OrElse va = "Stretch"
+                If fixedWidth OrElse Not stretchHorizontally Then childWidth = Math.Max(0, desired.X - margin.Left - margin.Right)
+                If fixedHeight OrElse Not stretchVertically Then childHeight = Math.Max(0, desired.Y - margin.Top - margin.Bottom)
+                If ha = "Center" Then
+                    location.X += (slotWidth - margin.Left - margin.Right - childWidth) / 2
+                ElseIf fixedWidth AndAlso stretchHorizontally Then
+                    location.X += Math.Max(0, slotWidth - margin.Left - margin.Right - childWidth) / 2
+                End If
+                If va = "Center" Then
+                    location.Y += (slotHeight - margin.Top - margin.Bottom - childHeight) / 2
+                ElseIf fixedHeight AndAlso stretchVertically Then
+                    location.Y += Math.Max(0, slotHeight - margin.Top - margin.Bottom - childHeight) / 2
+                End If
                 location += New Vector2(margin.Left, margin.Top)
-                If ha = "Center" Then location.X += (slotWidth - margin.Left - margin.Right - childWidth) / 2
                 If ha = "Right" Then location.X += slotWidth - margin.Left - margin.Right - childWidth
-                If va = "Center" Then location.Y += (slotHeight - margin.Top - margin.Bottom - childHeight) / 2
                 If va = "Bottom" Then location.Y += slotHeight - margin.Top - margin.Bottom - childHeight
                 If child.Position <> location Then child.Position = location
                 Dim finalSize As New Vector2(childWidth, childHeight)
@@ -365,14 +377,19 @@ Namespace [Shared].Drawing.Designer
                     End Select
                 End If
                 Dim margin = child.Margin
+                Dim horizontalAlignment = xml.GetAttribute("HorizontalAlignment"), verticalAlignment = xml.GetAttribute("VerticalAlignment")
                 Dim childWidth = Math.Max(0, width - margin.Left - margin.Right), childHeight = Math.Max(0, height - margin.Top - margin.Bottom)
-                If xml.HasAttribute("Width") Then childWidth = Math.Min(childWidth, Math.Max(0, desired.X - margin.Left - margin.Right))
-                If xml.HasAttribute("Height") Then childHeight = Math.Min(childHeight, Math.Max(0, desired.Y - margin.Top - margin.Bottom))
+                If xml.HasAttribute("Width") OrElse (horizontalAlignment <> "" AndAlso horizontalAlignment <> "Stretch") Then
+                    childWidth = Math.Min(childWidth, Math.Max(0, desired.X - margin.Left - margin.Right))
+                End If
+                If xml.HasAttribute("Height") OrElse (verticalAlignment <> "" AndAlso verticalAlignment <> "Stretch") Then
+                    childHeight = Math.Min(childHeight, Math.Max(0, desired.Y - margin.Top - margin.Bottom))
+                End If
                 x += margin.Left : y += margin.Top
-                If xml.GetAttribute("HorizontalAlignment") = "Center" Then x += (width - margin.Left - margin.Right - childWidth) / 2
-                If xml.GetAttribute("HorizontalAlignment") = "Right" Then x += width - margin.Left - margin.Right - childWidth
-                If xml.GetAttribute("VerticalAlignment") = "Center" Then y += (height - margin.Top - margin.Bottom - childHeight) / 2
-                If xml.GetAttribute("VerticalAlignment") = "Bottom" Then y += height - margin.Top - margin.Bottom - childHeight
+                If horizontalAlignment = "Center" Then x += (width - margin.Left - margin.Right - childWidth) / 2
+                If horizontalAlignment = "Right" Then x += width - margin.Left - margin.Right - childWidth
+                If verticalAlignment = "Center" Then y += (height - margin.Top - margin.Bottom - childHeight) / 2
+                If verticalAlignment = "Bottom" Then y += height - margin.Top - margin.Bottom - childHeight
                 child.Position = New Vector2(x, y) : child.Size = New Vector2(childWidth, childHeight)
             Next
         End Sub

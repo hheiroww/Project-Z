@@ -59,6 +59,26 @@ public static class MarkupTranslation
         double.TryParse((string?)element.Attribute(attribute), System.Globalization.NumberStyles.Float,
             System.Globalization.CultureInfo.InvariantCulture, out var value) && double.IsFinite(value) && value > 0;
 
+    static void ProjectSliderThumbs(XDocument document, XNamespace presentation)
+    {
+        XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
+        XNamespace import = "urn:projectz:import";
+        foreach (var template in document.Descendants(presentation + "ControlTemplate"))
+        {
+            if ((string?)template.Attribute("TargetType") is not ("Slider" or "{x:Type Slider}")) continue;
+            var track = template.Descendants(presentation + "Track").FirstOrDefault(node =>
+                ((string?)node.Attribute(xaml + "Name") ?? (string?)node.Attribute("Name")) == "PART_Track");
+            var thumb = track?.Element(presentation + "Track.Thumb")?.Element(presentation + "Thumb");
+            if (thumb == null || !IsFixedDimension(thumb, "Width") || !IsFixedDimension(thumb, "Height")) continue;
+            template.SetAttributeValue(import + "SliderThumbSize", thumb.Attribute("Width")!.Value + "," + thumb.Attribute("Height")!.Value);
+            var surface = thumb.Element(presentation + "Thumb.Template")?.Element(presentation + "ControlTemplate");
+            if (surface != null && surface.Elements(presentation + "Ellipse")
+                .Concat(surface.Elements(presentation + "Grid").Elements(presentation + "Ellipse"))
+                .Any(ellipse => (string?)ellipse.Attribute("Margin") is null or "0"))
+                template.SetAttributeValue(import + "SliderThumbRound", "true");
+        }
+    }
+
     static readonly string[] NonvisualSuffixes = ["Animation", "AnimationUsingKeyFrames", "KeyFrame", "Transform", "Transform3D", "Rotation3D", "Geometry", "Brush", "Segment", "Converter", "Extension", "BitmapDecoder", "Drawing", "Ease"];
     static MarkupTranslation() => Objects.UnionWith(["Storyboard", "BeginStoryboard", "StopStoryboard", "PauseStoryboard", "ResumeStoryboard", "RemoveStoryboard", "DoubleAnimation", "ColorAnimation", "ThicknessAnimation", "ObjectAnimationUsingKeyFrames", "DoubleAnimationUsingKeyFrames", "DiscreteObjectKeyFrame", "SplineDoubleKeyFrame", "LinearDoubleKeyFrame", "EasingDoubleKeyFrame", "EventTrigger", "Condition", "MultiDataTrigger", "Binding", "MultiBinding", "PriorityBinding", "ItemsPanelTemplate", "GridView", "GridViewColumn", "ScaleTransform", "TranslateTransform", "SkewTransform", "TransformGroup", "MatrixTransform", "PathGeometry", "EllipseGeometry", "GeometryGroup", "CombinedGeometry", "StreamGeometry", "PathFigure", "PathSegmentCollection", "LineSegment", "BezierSegment", "ArcSegment", "PolyLineSegment", "Point", "Thickness", "CornerRadius", "Color", "FontFamily"]);
     public static bool IsVisualDeclaration(XElement node)
@@ -79,6 +99,7 @@ public static class MarkupTranslation
         foreach (var node in document.Descendants().Where(n => n.Name.NamespaceName.StartsWith("clr-namespace:Microsoft.Web.WebView2.Wpf", StringComparison.Ordinal)).ToArray())
             if (node.Name.LocalName is "WebView2" or "WebView2CompositionControl" or "CoreWebView2CreationProperties" or "WebView2.CreationProperties" or "WebView2CompositionControl.CreationProperties") node.Name = presentation + node.Name.LocalName;
         ProjectPathViewboxes(document, presentation);
+        ProjectSliderThumbs(document, presentation);
         foreach (var node in document.Descendants().Where(IsVisualDeclaration).ToArray())
         {
             if (node.Document == null) continue;
@@ -165,7 +186,31 @@ public static class MarkupTranslation
             var target = ((string?)template.Attribute("TargetType") ?? "").Replace("{x:Type ", "").TrimEnd('}');
             if (!Capabilities.Controls.Contains(target)) continue;
             var roots = template.Elements().Where(n => !n.Name.LocalName.Contains('.')).ToArray();
-            var surface = roots.Length == 1 && roots[0].Name.LocalName == "Border" ? roots[0] : new XElement(p + "Border");
+            var surface = roots.Length == 1 && roots[0].Name.LocalName == "Border" ? roots[0] : null;
+            if (roots.Length == 1 && roots[0].Name == p + "Grid" && target is "CheckBox" or "ProgressBar")
+                surface = roots[0].Element(p + "Border");
+            if (target == "ProgressBar")
+            {
+                var indicator = template.Descendants().FirstOrDefault(node =>
+                    ((string?)node.Attribute(x + "Name") ?? (string?)node.Attribute("Name")) == "PART_Indicator");
+                var gradient = indicator?.Descendants(p + "Border.Background").Elements()
+                    .FirstOrDefault(node => node.Name.LocalName is "LinearGradientBrush" or "RadialGradientBrush");
+                if (gradient != null)
+                {
+                    if (template.Parent?.Name == p + "ProgressBar.Template" && template.Parent.Parent is { } progress &&
+                        progress.Attribute("Foreground") == null && progress.Element(p + "ProgressBar.Foreground") == null)
+                    {
+                        progress.Add(new XElement(p + "ProgressBar.Foreground", new XElement(gradient)));
+                    }
+                    else if (template.Ancestors(p + "Style").FirstOrDefault() is { } style &&
+                        !style.Elements(p + "Setter").Any(setter => (string?)setter.Attribute("Property") == "Foreground"))
+                    {
+                        style.AddFirst(new XElement(p + "Setter", new XAttribute("Property", "Foreground"),
+                            new XElement(p + "Setter.Value", new XElement(gradient))));
+                    }
+                }
+            }
+            surface ??= new XElement(p + "Border");
             var surfaceName = (string?)surface.Attribute(x + "Name") ?? (string?)surface.Attribute("Name");
             // The native control provides its own editable input, content, item
             // viewport, menu popup, and selection. Template parts only decorate it.

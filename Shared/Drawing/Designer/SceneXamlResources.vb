@@ -171,8 +171,9 @@ Namespace [Shared].Drawing.Designer
             Return ParseColor(value, Color.Transparent)
         End Function
 
-        Private Sub ApplyResolvedStyle(element As XmlElement)
-            CopyTemplateSurface(element, TryCast(element.SelectSingleNode("*[contains(local-name(), '.Template')]/*[local-name()='ControlTemplate']"), XmlElement))
+        Private Function ApplyResolvedStyle(element As XmlElement) As XmlElement
+            Dim template = TryCast(element.SelectSingleNode("*[contains(local-name(), '.Template')]/*[local-name()='ControlTemplate']"), XmlElement)
+            CopyTemplateSurface(element, template)
             Dim style = Resource(element, element.GetAttribute("Style"))
             If style Is Nothing AndAlso Not element.HasAttribute("Style") Then
                 style = Resources(element).FirstOrDefault(Function(entry) entry.LocalName = "Style" AndAlso entry.GetAttribute("Key", "http://schemas.microsoft.com/winfx/2006/xaml") = "" AndAlso
@@ -199,7 +200,9 @@ Namespace [Shared].Drawing.Designer
                         End If
                     End If
                 Next
-                CopyTemplateSurface(element, TryCast(style.SelectSingleNode("*[local-name()='Setter'][@Property='Template']/*[local-name()='Setter.Value']/*[local-name()='ControlTemplate']"), XmlElement))
+                Dim styleTemplate = TryCast(style.SelectSingleNode("*[local-name()='Setter'][@Property='Template']/*[local-name()='Setter.Value']/*[local-name()='ControlTemplate']"), XmlElement)
+                CopyTemplateSurface(element, styleTemplate)
+                If template Is Nothing Then template = styleTemplate
                 For Each trigger As XmlElement In style.SelectNodes("*[local-name()='Style.Triggers']/*[local-name()='DataTrigger' or local-name()='EventTrigger' or local-name()='Trigger']")
                     If trigger.LocalName = "Trigger" AndAlso Not ImportedEventRouting Then Continue For
                     Dim propertyName = element.LocalName & ".Triggers"
@@ -219,8 +222,10 @@ Namespace [Shared].Drawing.Designer
                 Next
                 style = Resource(style, style.GetAttribute("BasedOn"))
             End While
-            CopyTemplateSurface(element, Resource(element, element.GetAttribute("Template")))
-        End Sub
+            Dim localTemplate = Resource(element, element.GetAttribute("Template"))
+            CopyTemplateSurface(element, localTemplate)
+            Return If(element.HasAttribute("Template"), localTemplate, template)
+        End Function
 
         ''' <summary>Expand the same native style chain before codegen binds CLR adapter properties.</summary>
         Public Function ExpandImportedStyles(xaml As String) As String
