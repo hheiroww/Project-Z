@@ -1,4 +1,10 @@
-# Project-Z 2026.12.10.1
+# Project-Z 2026.12.13.1
+
+- Windows applications can select DirectX 12, Vulkan, DirectX 11, or OpenGL automatically at startup.
+- Windows desktop capture creates output-duplication sessions off the render thread to keep the first frames responsive.
+- Linux and macOS packages use verified OpenGL shaders.
+
+## 2026.12.10.1
 
 - Windows, Linux and macOS packages provide native .NET 11 builds alongside their existing compatibility targets.
 - New desktop templates and the standalone diagnostics observer target .NET 11.
