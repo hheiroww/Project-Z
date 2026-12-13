@@ -567,7 +567,18 @@ public class TextBlock : Control
     public TextBlock() : this(new NativePrimitives.TextElement(Application.Current.ControlScene) { FontScale = 0.75f, Padding = new(0), UseXamlTextLayout = true, TextWrapping = NativePrimitives.TextWrapping.NoWrap }) { }
     internal TextBlock(SceneElement native) : base(native) { decorations.CollectionChanged += DecorationsChanged; }
     public override void Dispose() { decorations.CollectionChanged -= DecorationsChanged; base.Dispose(); }
-    public string Text { get => ((NativePrimitives.TextElement)NativeElement).Text; set { ((NativePrimitives.TextElement)NativeElement).Text = value; Changed(nameof(Text)); } }
+    public string Text
+    {
+        get => ((NativePrimitives.TextElement)NativeElement).Text;
+        set
+        {
+            var text = (NativePrimitives.TextElement)NativeElement;
+            var requested = value ?? string.Empty;
+            if (string.Equals(text.Text, requested, StringComparison.Ordinal)) return;
+            text.Text = requested;
+            Changed(nameof(Text));
+        }
+    }
     double FontPoints
     {
         get { var font = ((NativePrimitives.TextElement)NativeElement).Font; return double.TryParse(font[(Math.Max(font.LastIndexOf('_'), font.LastIndexOf(':')) + 1)..], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var points) && points > 0 ? points : 12; }
