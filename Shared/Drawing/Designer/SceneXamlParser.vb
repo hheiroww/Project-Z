@@ -522,10 +522,19 @@ Namespace [Shared].Drawing.Designer
                         installedEffect.GetAttribute("Name", xamlNamespace) = effectName))
                 Dim triggers = TryCast(element.SelectSingleNode("*[local-name()='" & element.LocalName & ".Triggers']"), XmlElement)
                 For Each original In template.SelectNodes("*[local-name()='ControlTemplate.Triggers']/*[local-name()='Trigger' or local-name()='DataTrigger']").OfType(Of XmlElement)()
+                    ' Application and merged dictionaries can contain unprojected WPF templates.
+                    ' Their inner named visuals do not exist in the native control's name scope.
+                    Dim sourceName = original.GetAttribute("SourceName")
+                    If sourceName.Length > 0 AndAlso sourceName <> surfaceName Then Continue For
                     Dim trigger = DirectCast(element.OwnerDocument.ImportNode(original, True), XmlElement)
-                    For Each setter In trigger.SelectNodes(".//*[local-name()='Setter']").OfType(Of XmlElement)()
-                        If setter.GetAttribute("TargetName") = surfaceName Then setter.RemoveAttribute("TargetName")
+                    For Each setter In trigger.SelectNodes("*[local-name()='Setter'][@TargetName]").OfType(Of XmlElement)().ToArray()
+                        If setter.GetAttribute("TargetName") = surfaceName Then
+                            setter.RemoveAttribute("TargetName")
+                        Else
+                            trigger.RemoveChild(setter)
+                        End If
                     Next
+                    If Not trigger.ChildNodes.OfType(Of XmlElement)().Any() Then Continue For
                     For Each animation In trigger.SelectNodes(".//*[@*[local-name()='Storyboard.TargetName']]").OfType(Of XmlElement)()
                         Dim targetName = animation.GetAttribute("Storyboard.TargetName")
                         If targetName = surfaceName Then

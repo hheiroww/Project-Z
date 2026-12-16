@@ -72,6 +72,33 @@ static class Program
         var inline = XDocument.Parse(parser.ExpandImportedStyles(expanded.ToString()));
         // Parse applies inline templates; shared style expansion must do so too.
         Require((string?)inline.Descendants().Single(n => n.Name.LocalName == "Button").Attribute("MouseOverBackground") == "Lime", "inline templates project the same native state colors");
+        // Unlike window markup, the parser receives linked resource dictionaries
+        // in their original form, including visual parts it does not instantiate.
+        var imported = new SceneXamlParser(null!) { ImportedEventRouting = true };
+        imported.ImportedResourceMarkup = $$"""
+            <ResourceDictionary xmlns="{{presentation}}" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+              <Style TargetType="ToggleButton">
+                <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToggleButton">
+                  <Border x:Name="Frame"><Grid><Border x:Name="Highlight"/><ContentPresenter/></Grid></Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsChecked" Value="True">
+                      <Setter TargetName="Frame" Property="Background" Value="Green"/>
+                      <Setter TargetName="Highlight" Property="Opacity" Value="1"/>
+                      <Setter Property="Foreground" Value="White"/>
+                    </Trigger>
+                    <Trigger SourceName="Highlight" Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value="0"/></Trigger>
+                    <Trigger Property="IsPressed" Value="True"><Setter TargetName="Highlight" Property="Opacity" Value="1"/></Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate></Setter.Value></Setter>
+              </Style>
+            </ResourceDictionary>
+            """;
+        var toggle = XDocument.Parse(imported.ExpandImportedStyles($"<ToggleButton xmlns='{presentation}' IsChecked='True'/>"));
+        var checkedRule = toggle.Descendants().Single(n => n.Name.LocalName == "Trigger");
+        Require((string?)checkedRule.Attribute("Property") == "IsChecked" &&
+            checkedRule.Elements().Select(n => (string?)n.Attribute("Property")).SequenceEqual(new[] { "Background", "Foreground" }) &&
+            checkedRule.Elements().All(n => n.Attribute("TargetName") == null),
+            "projected template keeps owner and border states without dangling decoration triggers");
         var complex = XDocument.Parse($"<ControlTemplate xmlns='{presentation}' TargetType='Button'><Grid/></ControlTemplate>");
         Require(!XamlSupport.Validate(complex).Any(), "complex decorative templates project onto their functional native control");
         var hints = XDocument.Parse($"<TextBox xmlns='{presentation}' Text='Preserved' VirtualizingPanel.IsVirtualizing='True' BorderThickness='0,0,0,2' ToolTipService.ShowDuration='20000'/>");
