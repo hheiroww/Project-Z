@@ -169,6 +169,28 @@ sealed class SpellingProbe : Game
             target.GetData(pixels);
             Require(pixels.Count(c => c.R > 180 && c.G < 100 && c.B < 110) > 20, "red squiggle pixels render in native DX12 scene");
             using (var png = File.Create(Path.Combine(output, "spelling.png"))) target.SaveAsPng(png, 720, 420);
+            // Applying a font in an imported control switches the inner text
+            // visual to XAML layout. Glyphs and overlays must stay together.
+            var visual = box.Children.OfType<ProjectZ.Shared.Drawing.UI.Primitives.TextElement>().Single();
+            var caret = box.CaretBounds;
+            var marks = box.SpellingUnderlineBounds.ToArray();
+            visual.UseXamlTextLayout = true;
+            GraphicsDevice.SetRenderTarget(target);
+            scene.Draw(time);
+            GraphicsDevice.SetRenderTarget(null);
+            var importedPixels = new Color[pixels.Length];
+            target.GetData(importedPixels);
+            Require(caret == box.CaretBounds && marks.SequenceEqual(box.SpellingUnderlineBounds), "changing font layout preserves caret and underline geometry");
+            // Exclude the blinking caret and compare ink extents. Drawing line
+            // meshes separately can change antialiasing on individual pixels.
+            (int Left, int Top, int Right, int Bottom) InkBounds(Color[] frame)
+            {
+                var ink = Enumerable.Range(0, frame.Length).Where(index =>
+                    box.Rectangle.Contains(index % 720, index / 720) && index % 720 > caret.Right &&
+                    frame[index].R > 150 && frame[index].G > 150 && frame[index].B > 150).ToArray();
+                return (ink.Min(i => i % 720), ink.Min(i => i / 720), ink.Max(i => i % 720), ink.Max(i => i / 720));
+            }
+            Require(InkBounds(pixels) == InkBounds(importedPixels), "imported glyphs share the caret and underline origin");
             menu = Open(time, 13);
             GraphicsDevice.SetRenderTarget(target);
             scene.Draw(time);

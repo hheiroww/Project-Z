@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="MonoGame.Framework.Native" Version="3.8.5.1" />
+    <ProjectReference Include="../../Project Z Vector Text/ProjectZ.VectorText.csproj" />
     <Compile Include="../../Shared/Drawing/UI/Input/TextInputLayout.vb" Link="TextInputLayout.vb" />
   </ItemGroup>
 </Project>

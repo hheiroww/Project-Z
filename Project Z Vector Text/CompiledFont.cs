@@ -137,6 +137,41 @@ public sealed class CompiledFont
         return result.ToArray();
     }
 
+    // A text editor needs the position after each character, including the
+    // first character of a newly wrapped line. Reuse the drawing cursor.
+    public Func<float, char, char, float>? CreateTextAdvance(string text, float size, bool pixelPerfect = false)
+    {
+        if (!float.IsFinite(size) || size <= 0) throw new ArgumentOutOfRangeException(nameof(size));
+        // Shaping, normalization and surrogate pairs can change earlier advances.
+        // Keep those runs on the full-string measurement path.
+        if (string.IsNullOrEmpty(text) || text.Any(char.IsSurrogate) || !text.IsNormalized() || !SupportsText(text)) return null;
+        return (x, previous, current) =>
+        {
+            characters.TryGetValue(previous, out var prior);
+            return Advance(x, 0, current, size, pixelPerfect, ref prior, null);
+        };
+    }
+
+    private float Advance(float x, float y, int cp, float size, bool pixelPerfect,
+                          ref ushort previous, Action<ushort, float, float>? emit)
+    {
+        if (cp == '\t')
+        {
+            float tab = glyphs[characters[32]].Advance * size / units * 4;
+            previous = 0;
+            return ((float)Math.Floor(x / tab) + 1) * tab;
+        }
+        ushort id = characters.TryGetValue(cp, out var mapped) ? mapped : (ushort)0;
+        foreach (var table in kerning)
+            if (table.TryGet(previous, id, out var adjustment)) { x += adjustment * size / units; break; }
+        if (pixelPerfect) x = (float)Math.Round(x, MidpointRounding.AwayFromZero);
+        emit?.Invoke(id, x, y);
+        x += glyphs[id].Advance * size / units;
+        if (pixelPerfect) x = (float)Math.Round(x, MidpointRounding.AwayFromZero);
+        previous = id;
+        return x;
+    }
+
     private Vector2 Layout(string text, float size, bool pixelPerfect, Action<ushort, float, float>? emit)
     {
         if (float.IsNaN(size) || float.IsInfinity(size) || size <= 0) throw new ArgumentOutOfRangeException(nameof(size));
@@ -147,19 +182,7 @@ public sealed class CompiledFont
         foreach (int cp in Codepoints(text))
         {
             if (cp == '\n') { width = Math.Max(width, x); x = 0; y += line; previous = 0; continue; }
-            if (cp == '\t')
-            {
-                float tab = glyphs[characters[32]].Advance * size / units * 4;
-                x = ((float)Math.Floor(x / tab) + 1) * tab; previous = 0; continue;
-            }
-            ushort id = characters.TryGetValue(cp, out var mapped) ? mapped : (ushort)0;
-            foreach (var table in kerning)
-                if (table.TryGet(previous, id, out var adjustment)) { x += adjustment * size / units; break; }
-            if (pixelPerfect) x = (float)Math.Round(x, MidpointRounding.AwayFromZero);
-            emit?.Invoke(id, x, y);
-            x += glyphs[id].Advance * size / units;
-            if (pixelPerfect) x = (float)Math.Round(x, MidpointRounding.AwayFromZero);
-            previous = id;
+            x = Advance(x, y, cp, size, pixelPerfect, ref previous, emit);
         }
         return new Vector2(Math.Max(width, x), y + line);
     }

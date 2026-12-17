@@ -180,6 +180,10 @@ Namespace [Shared].Content
 
 #End If
 
+        Friend Function CreateTextAdvance(text As String, pixelPerfect As Boolean) As Func(Of Single, Char, Char, Single)
+            Return compiled?.CreateTextAdvance(text, CSng(emSize), pixelPerfect OrElse PpiPerfectText)
+        End Function
+
         Public Function Measure(text As String, Optional pixelPerfect As Boolean? = Nothing) As Vector2
             If String.IsNullOrEmpty(text) Then Return Vector2.Zero
             text = CompiledFont.NormalizeText(text)

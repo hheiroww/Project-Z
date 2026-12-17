@@ -247,7 +247,10 @@ Namespace [Shared].Drawing.UI.Input
                 Dim sameFontMetrics = Font = layoutFont AndAlso ppiPerfectText = layoutPpiPerfectText
                 If inputLayout Is Nothing OrElse display <> layoutText OrElse Not sameFontMetrics OrElse wrapWidth <> layoutWidth Then
                     Dim reusableLayout = If(sameFontMetrics, inputLayout, Nothing)
-                    inputLayout = New TextInputLayout(display, wrapWidth, lineHeight, Function(line) Scene.MeasureText(Font, line).X, reusableLayout)
+                    Dim vectorFont As Content.VectorFont = Nothing
+                    Scene.contentCollection.TryGetVectorFont(Font, vectorFont)
+                    inputLayout = New TextInputLayout(display, wrapWidth, lineHeight, Function(line) Scene.MeasureText(Font, line).X,
+                                                      reusableLayout, vectorFont?.CreateTextAdvance(display, ppiPerfectText))
                     layoutText = display
                     layoutFont = Font
                     layoutWidth = wrapWidth
@@ -340,6 +343,9 @@ Namespace [Shared].Drawing.UI.Input
 
             ' These are visual parts of the textbox, not independent controls.
             ' Let the parent textbox own pointer focus and keyboard selection.
+            ' The input owns padding and scrolling. XAML font changes can enable
+            ' padded drawing on this visual, but all overlays use its origin.
+            TextElement.Padding = New Thickness(0)
             TextElement.isMouseBypassEnabled = True
             Caret.isMouseBypassEnabled = True
             Selection.isMouseBypassEnabled = True

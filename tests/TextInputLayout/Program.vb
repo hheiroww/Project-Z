@@ -32,6 +32,31 @@ Module Program
         AssertEquivalent(finalLayout, New TextInputLayout(fullText, 30, 3, AddressOf Measure), fullText.Length)
         Require(measurementCount <= 5, "appended text remeasured the original prefix")
         Console.WriteLine("PASS appending three characters reuses measurements from a 512-character prefix")
+
+        Dim face = ProjectZ.VectorText.CompiledFont.ForWeight(400)
+        Dim content = "AV face" & vbTab & "Wave café" & vbCrLf & "To adjust AV" & vbLf & "final"
+        For Each aligned In {False, True}
+            Dim mode = aligned
+            Dim measured As Func(Of String, Single) = Function(value) face.Measure(value, 14.5F, mode).X
+            For Each width In {51.5F, Single.MaxValue}
+                previous = Nothing
+                For Each value In {content, content & "AV", content.Replace("face", "view")}
+                    Dim cursor = face.CreateTextAdvance(value, 14.5F, mode)
+                    Require(cursor IsNot Nothing, "supported text must have a drawing cursor")
+                    Dim actual = New TextInputLayout(value, width, 17, measured, previous, cursor)
+                    AssertEquivalent(actual, New TextInputLayout(value, width, 17, measured), value.Length)
+                    previous = actual
+                Next
+            Next
+        Next
+        Require(face.CreateTextAdvance("A👋", 14) Is Nothing, "surrogate pairs must use full text measurement")
+        Require(face.CreateTextAdvance("e" & ChrW(&H301), 14) Is Nothing, "combining marks must retain shaping")
+        Dim large = New String("x"c, 2400)
+        measurementCount = 0
+        Dim editedLayout = New TextInputLayout(large, Single.MaxValue, 17, measurePrefix, Nothing, face.CreateTextAdvance(large, 14))
+        Require(measurementCount = 1 AndAlso editedLayout.Points.Last().X = face.Measure(large, 14).X,
+                "a full edit must use one cursor pass without prefix measurements")
+        Console.WriteLine("PASS compiled cursor matches glyph metrics, wrapping, tabs and pixel alignment in one pass")
     End Sub
 
     Private Function Measure(text As String) As Single
