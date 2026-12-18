@@ -25,28 +25,42 @@ Namespace [Shared].Content
         ' log lines or model rows fill the bounded cache.
         Private NotInheritable Class TextCache(Of T)
             Private ReadOnly capacity As Integer
-            Private ReadOnly entries As New Dictionary(Of String, (Value As T, Node As LinkedListNode(Of String)))(StringComparer.Ordinal)
-            Private ReadOnly recent As New LinkedList(Of String)
+            ' Keep both layout modes under one limit, keyed by the original
+            ' text so a lookup does not have to copy or normalize the string.
+            Private ReadOnly aligned As New Dictionary(Of String, LinkedListNode(Of (Key As (String, Boolean), Content As T)))(StringComparer.Ordinal)
+            Private ReadOnly ideal As New Dictionary(Of String, LinkedListNode(Of (Key As (String, Boolean), Content As T)))(StringComparer.Ordinal)
+            Private ReadOnly recent As New LinkedList(Of (Key As (String, Boolean), Content As T))
             Public Sub New(capacity As Integer)
                 Me.capacity = capacity
             End Sub
-            Public Function TryGetValue(key As String, ByRef value As T) As Boolean
-                Dim entry As (Value As T, Node As LinkedListNode(Of String)) = Nothing
-                If Not entries.TryGetValue(key, entry) Then Return False
-                recent.Remove(entry.Node)
-                recent.AddFirst(entry.Node)
-                value = entry.Value
+            Public Function TryGetValue(key As (Text As String, Grid As Boolean), ByRef value As T) As Boolean
+                Dim node As LinkedListNode(Of (Key As (String, Boolean), Content As T)) = Nothing
+                If Not If(key.Grid, aligned, ideal).TryGetValue(key.Text, node) Then Return False
+                If recent.First IsNot node Then
+                    recent.Remove(node)
+                    recent.AddFirst(node)
+                End If
+                value = node.Value.Content
                 Return True
             End Function
-            Public Sub Add(key As String, value As T)
-                If entries.Count >= capacity Then
-                    entries.Remove(recent.Last.Value)
+            Public Sub Add(key As (Text As String, Grid As Boolean), value As T)
+                If recent.Count >= capacity Then
+                    Dim node = recent.Last
+                    Dim oldKey = node.Value.Key
+                    Dim previous = If(oldKey.Item2, aligned, ideal)
+                    previous.Remove(oldKey.Item1)
                     recent.RemoveLast()
+                    node.Value = (key, value)
+                    recent.AddFirst(node)
+                Else
+                    recent.AddFirst((key, value))
                 End If
-                entries.Add(key, (value, recent.AddFirst(key)))
+                Dim entries = If(key.Grid, aligned, ideal)
+                entries.Add(key.Text, recent.First)
             End Sub
             Public Sub Clear()
-                entries.Clear()
+                aligned.Clear()
+                ideal.Clear()
                 recent.Clear()
             End Sub
         End Class
@@ -64,8 +78,12 @@ Namespace [Shared].Content
             Private ReadOnly colors As Color()
             Private ReadOnly foreground As Boolean()
             Private lastColor As Color?
+            Friend Sub New(vertices As VertexPositionColor())
+                Me.Vertices = vertices
+            End Sub
             Friend Sub New(vertices As List(Of VertexPositionColor), foreground As List(Of Boolean))
                 Me.Vertices = vertices.ToArray()
+                If Not foreground.Contains(False) Then Return
                 colors = vertices.Select(Function(vertex) vertex.Color).ToArray()
                 Me.foreground = foreground.ToArray()
             End Sub
@@ -73,7 +91,7 @@ Namespace [Shared].Content
                 If lastColor.HasValue AndAlso lastColor.Value = color Then Return
                 Dim opacity = color.A / 255.0F
                 For index = 0 To Vertices.Length - 1
-                    Vertices(index).Color = If(foreground(index), color, colors(index) * opacity)
+                    Vertices(index).Color = If(foreground Is Nothing OrElse foreground(index), color, colors(index) * opacity)
                 Next
                 lastColor = color
             End Sub
@@ -204,12 +222,12 @@ Namespace [Shared].Content
 
         Public Function Measure(text As String, Optional pixelPerfect As Boolean? = Nothing) As Vector2
             If String.IsNullOrEmpty(text) Then Return Vector2.Zero
-            text = CompiledFont.NormalizeText(text)
             Dim aligned = If(pixelPerfect, PpiPerfectText)
-            If customFace IsNot Nothing Then Return customFace.Measure(text, aligned)
-            Dim key = If(aligned, "P:", "I:") & text
+            If customFace IsNot Nothing Then Return customFace.Measure(CompiledFont.NormalizeText(text), aligned)
+            Dim key = (text, aligned)
             Dim size As Vector2
             If Not measurements.TryGetValue(key, size) Then
+                text = CompiledFont.NormalizeText(text)
 #If WINDOWS Then
                 If compiled IsNot Nothing AndAlso compiled.SupportsText(text) Then
 #Else
@@ -229,23 +247,21 @@ Namespace [Shared].Content
         End Function
 
         Private Function Triangles(text As String, pixelPerfect As Boolean) As TextMesh
-            text = CompiledFont.NormalizeText(text)
-            Dim key = If(pixelPerfect, "P:", "I:") & text
+            Dim key = (text, pixelPerfect)
             Dim result As TextMesh = Nothing
             If meshes.TryGetValue(key, result) Then Return result
+            text = CompiledFont.NormalizeText(text)
 #If WINDOWS Then
             If compiled IsNot Nothing AndAlso compiled.SupportsText(text) Then
 #Else
             If compiled IsNot Nothing Then
 #End If
                 Dim coordinates = compiled.GetTriangles(text, CSng(emSize), pixelPerfect)
-                Dim compiledVertices As New List(Of VertexPositionColor)(coordinates.Length \ 2)
-                Dim compiledForeground As New List(Of Boolean)(coordinates.Length \ 2)
+                Dim compiledVertices(coordinates.Length \ 2 - 1) As VertexPositionColor
                 For index = 0 To coordinates.Length - 1 Step 2
-                    compiledVertices.Add(New VertexPositionColor(New Vector3(coordinates(index), coordinates(index + 1), 0), Color.White))
-                    compiledForeground.Add(True)
+                    compiledVertices(index \ 2) = New VertexPositionColor(New Vector3(coordinates(index), coordinates(index + 1), 0), Color.White)
                 Next
-                result = New TextMesh(compiledVertices, compiledForeground)
+                result = New TextMesh(compiledVertices)
                 meshes.Add(key, result)
                 Return result
             End If
@@ -365,7 +381,7 @@ Namespace [Shared].Content
                 AddHandler ownerDevice.Disposing, deviceDisposing
             End If
             mesh.Apply(color)
-            Dim scale = Drawing.GraphicsQuality.ForDevice(device).RenderScale
+            Dim scale = quality.RenderScale
             effect.World = Matrix.CreateScale(textScale, textScale, 1) * Matrix.CreateTranslation(position.X - offset.X, position.Y - offset.Y, 0) * Matrix.CreateScale(scale.X, scale.Y, 1)
             effect.Projection = Matrix.CreateOrthographicOffCenter(0, device.Viewport.Width, device.Viewport.Height, 0, 0, 1)
             Dim rasterizer = device.RasterizerState

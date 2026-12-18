@@ -1,4 +1,11 @@
-# Project-Z 2026.12.13.1
+# Project-Z 2026.12.17.1
+
+- Repeated vector text measurements and ordinary pointer hit tests avoid per-call allocations. Monochrome text meshes use less memory.
+- Scene drawing skips duplicate visibility checks and creates offscreen render targets on demand. The animation and device quality paths do less work per frame.
+- Desktop backdrops skip both Gaussian passes at zero blur while preserving tint and noise.
+- Windows ignores duplicate client-size notifications caused by resizing the backbuffer. The shader editor and Tetris sample keep a steady timer while rendering.
+
+## 2026.12.13.1
 
 - Windows applications can select DirectX 12, Vulkan, DirectX 11, or OpenGL automatically at startup.
 - Windows desktop capture creates output-duplication sessions off the render thread to keep the first frames responsive.

@@ -21,7 +21,11 @@ Namespace [Shared].Animations
 
         Public ReadOnly Property HasActiveAnimations As Boolean
             Get
-                Return BindQueue.Count > 0 OrElse ActiveAnimations.Keys.Any(Function(animation) animation.Running)
+                If BindQueue.Count > 0 Then Return True
+                For Each animation In ActiveAnimations
+                    If animation.Key.Running Then Return True
+                Next
+                Return False
             End Get
         End Property
 
@@ -93,11 +97,11 @@ Namespace [Shared].Animations
             End If
 
             ' Continue the Animation
-            For Each A As AnimationBase In ActiveAnimations.Keys
+            For Each pair In ActiveAnimations
+                Dim A = pair.Key
                 If A.Running Then
                     A.gameTime = gameTime
-                    Dim TargetProperty As ElementProperty = CType(ActiveAnimations(A), ElementProperty)
-                    TargetProperty.SetValue(A.Value)
+                    pair.Value.SetValue(A.Value)
                     If Not A.Running Then
                         A.RaiseOnFinished(Me)
                         If Not A.Running AndAlso Not InactiveAnimations.Contains(A) Then InactiveAnimations.Add(A)

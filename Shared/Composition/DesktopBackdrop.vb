@@ -182,7 +182,6 @@ Namespace [Shared].Composition
                 End While
                 Dim length = CInt(CLng((captureArea.Width + captureScale - 1) \ captureScale) * ((captureArea.Height + captureScale - 1) \ captureScale) * 4)
                 If rgba Is Nothing OrElse rgba.Length <> length Then ReDim rgba(length - 1)
-                Dim current = source, area = captureArea, scale = captureScale, buffer = rgba
                 requestedWindow = windowArea : requestedDpi = dpi : requestedRadius = Settings.BlurRadius
                 Dim interval = Stopwatch.Frequency \ Math.Clamp(Settings.CaptureFramesPerSecond, 1, 60)
                 ' TickCount64 can advance in 15 or 16 ms steps on Windows. Use the
@@ -190,19 +189,23 @@ Namespace [Shared].Composition
                 ' render-loop delays. Rebase after a missed interval or a move.
                 nextCaptureAt = If(geometryChanged OrElse nextCaptureAt = 0 OrElse now - nextCaptureAt >= interval,
                     now + interval, nextCaptureAt + interval)
-                captureTask = Task.Run(Function()
-                                           Dim started = Stopwatch.GetTimestamp()
-                                           Try
-                                               Return current.TryCapture(area, scale, buffer)
-                                           Finally
-                                               _LastCaptureMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds
-                                           End Try
-                                       End Function)
+                BeginCapture(source, captureArea, captureScale, rgba)
             Catch ex As DesktopCaptureUnavailableException
                 Fail(ex.State, ex.Message)
             Catch ex As Exception
                 Fail(DesktopBackdropState.Failed, ex.Message)
             End Try
+        End Sub
+        ' Allocate the worker closure only when a capture is actually due.
+        Private Sub BeginCapture(current As IDesktopCaptureSource, area As Rectangle, scale As Integer, buffer As Byte())
+            captureTask = Task.Run(Function()
+                                       Dim started = Stopwatch.GetTimestamp()
+                                       Try
+                                           Return current.TryCapture(area, scale, buffer)
+                                       Finally
+                                           _LastCaptureMilliseconds = Stopwatch.GetElapsedTime(started).TotalMilliseconds
+                                       End Try
+                                   End Function)
         End Sub
         Private Sub Fail(state As DesktopBackdropState, message As String)
             ReleaseCapture()
@@ -318,13 +321,13 @@ Namespace [Shared].Composition
                     Dim workingScale = Math.Max(frameScale, radius / 2.94F)
                     Dim width = Math.Max(1, CInt(Math.Floor(frameArea.Width / workingScale)))
                     Dim height = Math.Max(1, CInt(Math.Floor(frameArea.Height / workingScale)))
-                    If blurred Is Nothing OrElse blurred.Width <> width OrElse blurred.Height <> height Then
+                    If radius > 0 AndAlso (blurred Is Nothing OrElse blurred.Width <> width OrElse blurred.Height <> height) Then
                         scratch?.Dispose() : blurred?.Dispose()
                         scratch = New RenderTarget2D(device, width, height, False, SurfaceFormat.Color, DepthFormat.None)
                         blurred = New RenderTarget2D(device, width, height, False, SurfaceFormat.Color, DepthFormat.None)
                         dirty = True
                     End If
-                    If dirty OrElse radius <> renderedRadius Then
+                    If radius > 0 AndAlso (dirty OrElse radius <> renderedRadius) Then
                         targets = device.GetRenderTargets()
                         Dim filtered = Prefilter(device, width, height)
                         shader.CurrentTechnique = shader.Techniques("Gaussian")
@@ -347,7 +350,9 @@ Namespace [Shared].Composition
                         (windowArea.X - frameArea.X) / CSng(frameArea.Width), (windowArea.Y - frameArea.Y) / CSng(frameArea.Height),
                         windowArea.Width / CSng(frameArea.Width), windowArea.Height / CSng(frameArea.Height)))
                     batch.Begin(SpriteSortMode.Immediate, BlendState.Opaque, SamplerState.LinearClamp, DepthStencilState.None, RasterizerState.CullNone, shader)
-                    batch.Draw(blurred, viewport.Bounds, Color.White)
+                    ' Zero blur still applies tint, saturation and noise, but
+                    ' needs neither Gaussian pass nor the intermediate targets.
+                    batch.Draw(If(radius > 0, blurred, input), viewport.Bounds, Color.White)
                     batch.End()
                 Else
                     batch.Begin(SpriteSortMode.Immediate, BlendState.Opaque)

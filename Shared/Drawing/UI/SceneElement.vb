@@ -876,17 +876,27 @@ Namespace [Shared].Drawing.UI
 
         Protected Friend Overridable Function ContainsPoint(p As Point) As Boolean
             Dim point = p.ToVector2()
-            Dim route As New List(Of SceneElement)
+            ' Rectangle already includes parent scale and translation. Only
+            ' rotated ancestors need to be visited again in reverse order.
+            Dim rotations As List(Of SceneElement) = Nothing
             Dim current As SceneElement = Me
             While current IsNot Nothing
-                route.Add(current) : current = current.Parent
+                If current.RenderRotation <> 0 Then
+                    If rotations Is Nothing Then rotations = New List(Of SceneElement)
+                    rotations.Add(current)
+                End If
+                current = current.Parent
             End While
-            For Each element In route.AsEnumerable().Reverse()
-                If element.RenderRotation = 0 Then Continue For
-                Dim relative = point - element.RotationPivot
-                Dim angle = MathHelper.ToRadians(-element.RenderRotation)
-                point = element.RotationPivot + New Vector2(relative.X * MathF.Cos(angle) - relative.Y * MathF.Sin(angle), relative.X * MathF.Sin(angle) + relative.Y * MathF.Cos(angle))
-            Next
+            If rotations IsNot Nothing Then
+                For index = rotations.Count - 1 To 0 Step -1
+                    Dim element = rotations(index)
+                    Dim pivot = element.RotationPivot
+                    Dim relative = point - pivot
+                    Dim angle = MathHelper.ToRadians(-element.RenderRotation)
+                    Dim cosine = MathF.Cos(angle), sine = MathF.Sin(angle)
+                    point = pivot + New Vector2(relative.X * cosine - relative.Y * sine, relative.X * sine + relative.Y * cosine)
+                Next
+            End If
             Return Rectangle.Contains(point)
         End Function
 

@@ -46,10 +46,17 @@ Namespace [Shared].Drawing
         Public Property ShaderMotionSpeed As Single = 1
 
         Public Shared Function ForDevice(device As GraphicsDevice) As GraphicsQuality
-            Return ForDevice(device, Assembly.GetEntryAssembly())
+            Return ForDevice(device, Nothing)
         End Function
 
         Friend Shared Function ForDevice(device As GraphicsDevice, applicationAssembly As Assembly) As GraphicsQuality
+            Dim existing As GraphicsQuality = Nothing
+            If devices.TryGetValue(device, existing) Then Return existing
+            Return CreateForDevice(device, applicationAssembly)
+        End Function
+
+        ' Keep the factory closure and assembly inspection off the render path.
+        Private Shared Function CreateForDevice(device As GraphicsDevice, applicationAssembly As Assembly) As GraphicsQuality
             Return devices.GetValue(device, Function(key)
                 Dim quality As New GraphicsQuality()
                 ' Apply build settings once, before any scene renders. Subsequent
@@ -88,14 +95,14 @@ Namespace [Shared].Drawing
                 Return requestedSamples
             End Get
             Set(value As Integer)
-                If Not {0, 2, 4, 8, 16}.Contains(value) Then Throw New ArgumentOutOfRangeException(NameOf(value))
+                If value <> 0 AndAlso Not IsSampleCount(value) Then Throw New ArgumentOutOfRangeException(NameOf(value))
                 requestedSamples = value
             End Set
         End Property
 
         Public ReadOnly Property Sampler As SamplerState
             Get
-                If Not [Enum].IsDefined(GetType(TextureFiltering), Filtering) Then Throw New ArgumentOutOfRangeException(NameOf(Filtering))
+                If Not [Enum].IsDefined(Filtering) Then Throw New ArgumentOutOfRangeException(NameOf(Filtering))
                 Dim result As SamplerState = Nothing
                 If Not samplers.TryGetValue(Filtering, result) Then
                     result = New SamplerState With {.AddressU = TextureAddressMode.Clamp, .AddressV = TextureAddressMode.Clamp,
@@ -112,9 +119,13 @@ Namespace [Shared].Drawing
             End Get
         End Property
 
+        Private Shared Function IsSampleCount(value As Integer) As Boolean
+            Return value = 2 OrElse value = 4 OrElse value = 8 OrElse value = 16
+        End Function
+
         Public Function SupportedSamples(device As GraphicsDevice, requested As Integer) As Integer
             If requested = 0 Then Return 0
-            If Not {2, 4, 8, 16}.Contains(requested) Then Throw New ArgumentOutOfRangeException(NameOf(requested))
+            If Not IsSampleCount(requested) Then Throw New ArgumentOutOfRangeException(NameOf(requested))
 #If PROJECTZ_DIRECTX12 OrElse PROJECTZ_VULKAN Then
             Return requested
 #Else

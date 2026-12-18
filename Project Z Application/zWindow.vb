@@ -15,7 +15,7 @@ Partial Public Class zWindow
     Private frame As RenderTarget2D
     Private pixels As Color()
     Private pendingAppearance As WindowAppearanceSettings
-    Private frameReady, closing As Boolean
+    Private frameReady, closing, inFrame As Boolean
     Private failure As Exception
 
     Public Sub New()
@@ -70,8 +70,10 @@ Partial Public Class zWindow
     End Sub
 
     Private Sub FrameTick(sender As Object, args As EventArgs)
-        Dim timer = DirectCast(sender, Forms.Timer)
-        timer.Stop()
+        ' Keep the timer running during presentation. Ignore nested ticks if
+        ' a modal input operation pumps messages during this frame.
+        If inFrame OrElse closing Then Return
+        inFrame = True
         Try
             If windowSurface.WindowState <> Forms.FormWindowState.Minimized Then
                 ApplyPendingAppearance()
@@ -85,11 +87,8 @@ Partial Public Class zWindow
             failure = errorInfo
             closing = True
         Finally
-            If closing Then
-                If Not windowSurface.IsDisposed Then windowSurface.Close()
-            Else
-                timer.Start()
-            End If
+            inFrame = False
+            If closing AndAlso Not windowSurface.IsDisposed Then windowSurface.Close()
         End Try
     End Sub
 
