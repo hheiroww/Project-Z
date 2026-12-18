@@ -3,6 +3,7 @@ using ProjectZ.Shared.Drawing.UI;
 using Native = ProjectZ.Shared.Drawing.UI.Input;
 using Layout = ProjectZ.Shared.Drawing.UI.Layout;
 using Advanced = ProjectZ.Shared.Drawing.UI.Advanced;
+using Vector2 = Microsoft.Xna.Framework.Vector2;
 
 namespace ProjectZ.WpfCompatibility.Controls;
 
@@ -141,7 +142,11 @@ public class MenuItem : Button
     void OpenSubmenu()
     {
         if (IsCheckable) IsChecked = !IsChecked;
-        if (Items.Count == 0) return;
+        if (Items.Count == 0)
+        {
+            if (!StaysOpenOnClick && Parent is ContextMenu menu) menu.IsOpen = false;
+            return;
+        }
         if (submenu == null)
         {
             using var construction = Application.Current.ConstructIn(NativeElement.OwnerScene);
@@ -199,15 +204,56 @@ public class ContextMenu : Control
             Dispatcher.VerifyAccess();
             if (value && !IsOpen)
             {
-                var at = PlacementTarget?.NativeElement.Position ?? Microsoft.Xna.Framework.Input.Mouse.GetState().Position.ToVector2();
-                if (PlacementTarget != null && Placement == Primitives.PlacementMode.Bottom) at.Y += PlacementTarget.NativeElement.Size.Y;
-                if (PlacementTarget != null && Placement == Primitives.PlacementMode.Right) at.X += PlacementTarget.NativeElement.Size.X;
-                NativeElement.Position = at;
-                NativeElement.Size = new((float)Math.Max(160, Items.Select(i => i.Width).DefaultIfEmpty(0).Max()), (float)(Items.Sum(i => Math.Max(24, i.Height)) + 8));
+                ArrangePopup((Native.ContextMenu)NativeElement);
                 NativeElement.OwnerScene.AddElement(NativeElement);
             }
             ((Native.ContextMenu)NativeElement).IsOpen = value;
         }
+    }
+    void ArrangePopup(Native.ContextMenu popup)
+    {
+        // Submenu children are detached during import, so their current
+        // rectangles have never been arranged by the owning window.
+        var rows = Items.Where(i => i.NativeElement.isVisible)
+            .Select(i => (Element: i.NativeElement, Desired: MeasureRow(i))).ToArray();
+        var viewport = popup.OwnerScene.InputViewportSize;
+        var padding = popup.Padding;
+        var inset = padding.Left + padding.Right;
+        var width = Math.Max(160, inset + rows.Select(r => r.Desired.X).DefaultIfEmpty().Max());
+        var height = padding.Top + padding.Bottom + rows.Sum(r => r.Desired.Y) + popup.Spacing * Math.Max(0, rows.Length - 1);
+        width = Math.Min(viewport.X, Math.Clamp(width, popup.MinSize.X, popup.MaxSize.X));
+
+        var target = PlacementTarget?.NativeElement;
+        var at = target?.Position ?? Microsoft.Xna.Framework.Input.Mouse.GetState().Position.ToVector2();
+        if (target != null && Placement == Primitives.PlacementMode.Bottom)
+            at.Y += at.Y + target.Size.Y + height > viewport.Y && at.Y >= height ? -height : target.Size.Y;
+        if (target != null && Placement == Primitives.PlacementMode.Right)
+            at.X += at.X + target.Size.X + width > viewport.X && at.X >= width ? -width : target.Size.X;
+
+        using (popup.DeferArrangement())
+        {
+            popup.Position = Vector2.Clamp(at, Vector2.Zero, new(Math.Max(0, viewport.X - width), Math.Max(0, viewport.Y - height)));
+            popup.Size = new(width, height);
+            foreach (var (row, desired) in rows)
+                row.Size = new(Math.Max(0, width - inset), desired.Y);
+            popup.ArrangeChildren();
+        }
+    }
+    static Vector2 MeasureRow(FrameworkElement item)
+    {
+        var row = item.NativeElement;
+        var desired = row.ImportedMeasure?.Invoke(float.MaxValue) ?? row.Size;
+        if (row is Native.MenuItem button)
+        {
+            button.AutoSize = Native.ButtonAutoSize.None;
+            var text = row.OwnerScene.MeasureText(button.Font, button.Text);
+            var horizontal = Math.Max(8, row.Padding.Left) + Math.Max(8, row.Padding.Right);
+            if (row.ImportedMeasure == null && !item.WidthSpecified) desired.X = 0;
+            desired.X = Math.Max(desired.X, text.X + horizontal);
+            if (!item.HeightSpecified) desired.Y = Math.Max(desired.Y, Math.Max(28, text.Y + row.Padding.Top + row.Padding.Bottom));
+        }
+        else if (row is Native.Separator && !item.HeightSpecified) desired.Y = 1;
+        return new(MathF.Ceiling(desired.X), MathF.Ceiling(desired.Y));
     }
     public override void Dispose() { NativeElement.OwnerScene.RemoveElement(NativeElement); base.Dispose(); }
 }

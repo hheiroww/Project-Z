@@ -20,6 +20,12 @@ internal static class Program
             ImportedPathChecks.Run();
             return;
         }
+        if (args is ["--imported-layout-only"])
+        {
+            ImportedLayoutChecks.Run();
+            Console.WriteLine("IMPORTED_LAYOUT_READY");
+            return;
+        }
         using var first = new NativeWindowSurface("Project-Z native owner probe", 300, 180);
         using var second = new NativeWindowSurface("Project-Z native child probe", 240, 160);
         var ownerHandle = first.Handle; var childHandle = second.Handle;

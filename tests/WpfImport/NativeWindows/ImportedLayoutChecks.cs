@@ -5,6 +5,7 @@ using ProjectZ.WpfCompatibility.Controls;
 using ProjectZ.WpfCompatibility.Data;
 using ProjectZ.WpfCompatibility.Threading;
 using NativeButton = ProjectZ.Shared.Drawing.UI.Input.Button;
+using NativeMenu = ProjectZ.Shared.Drawing.UI.Input.ContextMenu;
 using NativeTextBlock = ProjectZ.Shared.Drawing.UI.Primitives.TextElement;
 
 internal static class ImportedLayoutChecks
@@ -71,7 +72,17 @@ internal static class ImportedLayoutChecks
                 if (++tick == 3)
                     view.Filter = item => ((Result)item).Title.StartsWith("Match", StringComparison.Ordinal);
                 if (tick < 6) return;
-                timer.Stop();
+                if (tick > 6)
+                {
+                    if (tick < 9) return;
+                    timer.Stop();
+                    CheckOpenMenu(tabsWindow);
+                    window.Close();
+                    Require(window.IsDisposed && !tabsWindow.IsDisposed, "closing the first native window leaves the second ready to resize");
+                    CheckNativeClientResize(tabsWindow);
+                    tabsWindow.Close();
+                    return;
+                }
 
                 var titles = results.ItemViews.Select(item => (TextBlock)item.FindName("ResultTitle")!).ToArray();
                 window.SaveFrame(Path.GetFullPath("artifacts/wpf-import/native-imported-layout.png"));
@@ -110,10 +121,6 @@ internal static class ImportedLayoutChecks
                     titleBounds.Right <= actionBounds.Left,
                     $"right-docked actions fit inside the toolbar, leaving the remainder for its title (toolbar {toolbarBounds}, actions {actionBounds}, final button {resetBounds}, title {titleBounds})");
                 CheckImportedTabs(tabsWindow);
-                window.Close();
-                Require(window.IsDisposed && !tabsWindow.IsDisposed, "closing the first native window leaves the second ready to resize");
-                CheckNativeClientResize(tabsWindow);
-                tabsWindow.Close();
             };
             timer.Start();
         }
@@ -130,6 +137,11 @@ internal static class ImportedLayoutChecks
                 <Menu Name="MainMenu" HorizontalAlignment="Left">
                     <MenuItem Name="FileMenu" Header="File" Padding="8,4">
                         <MenuItem Name="FileOpenMenu" Header="Open Web Chat"/>
+                        <MenuItem Header="Show Application Hints"/>
+                        <Separator/>
+                        <MenuItem Header="API Reference"/>
+                        <MenuItem Header="Check for updates…"/>
+                        <MenuItem Header="About / System Information" Padding="10,6"/>
                     </MenuItem>
                     <MenuItem Name="ViewMenu" Header="View" Padding="8,4">
                         <MenuItem Header="Diagnostics"/>
@@ -197,9 +209,56 @@ internal static class ImportedLayoutChecks
             refresh.Width > 28 && refresh.Width < 100 && title.Width > 100 && title.Right <= refresh.Left,
             $"selected diagnostics body and direct toolbar title receive space (body {diagnosticsBody}, title {title}, action {refresh})");
         fileMenu.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Require(nestedMenu.NativeElement.RoutedParent is ProjectZ.Shared.Drawing.UI.Input.ContextMenu popup &&
+        Require(nestedMenu.NativeElement.RoutedParent is NativeMenu popup &&
             popup.OwnerScene == fileMenu.NativeElement.OwnerScene && popup.Rectangle.Top >= fileMenu.NativeElement.Rectangle.Bottom,
             "opening a menu mounts its existing children beneath the header in the same native window");
+        ((NativeMenu)nestedMenu.NativeElement.RoutedParent!).DismissDistance = float.MaxValue;
+    }
+
+    private static void CheckOpenMenu(Window window)
+    {
+        var header = (MenuItem)window.FindName("FileMenu")!;
+        var command = (MenuItem)window.FindName("FileOpenMenu")!;
+        var popup = (NativeMenu)command.NativeElement.RoutedParent!;
+        var pixels = window.CaptureFrame();
+        var width = (int)window.ActualWidth;
+        window.SaveFrame(Path.GetFullPath("artifacts/wpf-import/native-imported-menu.png"));
+        Require(popup.IsOpen && popup.BackgroundColor.A == 255 && popup.Rectangle.Width > 160 &&
+            popup.Rectangle.Right <= width && popup.Rectangle.Bottom <= pixels.Length / width,
+            $"a wide opaque popup stays in the viewport ({popup.Rectangle})");
+        var previousBottom = popup.Rectangle.Top;
+        foreach (var item in header.Items)
+        {
+            var row = item.NativeElement;
+            var bounds = row.Rectangle;
+            Require(popup.Rectangle.Contains(bounds) && bounds.Top >= previousBottom &&
+                bounds.Width == popup.Rectangle.Width - popup.Padding.Left - popup.Padding.Right,
+                $"rows fill the popup without overlapping ({bounds})");
+            previousBottom = bounds.Bottom;
+            if (item is Separator)
+            {
+                Require(bounds.Height == 1, "a separator is a line, not a command-sized blank row");
+                continue;
+            }
+            var label = row.Children.OfType<NativeTextBlock>().Single();
+            var desired = label.MeasureXamlText(float.MaxValue);
+            Require(bounds.Contains(label.Rectangle) && label.Size.X >= desired.X && label.Size.Y >= desired.Y &&
+                label.TextWrapping == ProjectZ.Shared.Drawing.UI.Primitives.TextWrapping.NoWrap &&
+                popup.OwnerScene.PointToElement(bounds.Center) == row,
+                $"the full single-line caption fits its clickable row ({label.Text})");
+            int glyphs = 0;
+            for (int y = label.Rectangle.Top; y < label.Rectangle.Bottom; y++)
+                for (int x = label.Rectangle.Left; x < label.Rectangle.Right; x++)
+                    if (pixels[y * width + x] is { R: > 165, G: > 165, B: > 165 }) glyphs++;
+            Require(glyphs > 10, $"the menu paints visible text for {label.Text}");
+        }
+        var oldWidth = popup.Size.X;
+        command.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(!popup.IsOpen, "invoking a command closes its popup");
+        command.Header = "View additional application configuration settings";
+        header.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(popup.IsOpen && popup.Size.X > oldWidth, "reopening measures changed captions");
+        popup.IsOpen = false;
     }
 
     private static void CheckPlainTabCaptions(Window window, NativeButton[] headers)

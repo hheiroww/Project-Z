@@ -132,6 +132,27 @@ Namespace [Shared].Drawing.UI.Input
         Public Sub New(scene As Scene)
             MyBase.New(scene)
         End Sub
+
+        Protected Overrides Sub AlignChildren()
+            If Not TypeOf RoutedParent Is ContextMenu OrElse Children.Count <> 1 OrElse ImportedMeasure Is Nothing Then
+                MyBase.AlignChildren()
+                Return
+            End If
+
+            ' The popup owns the row width. Keep the caption on a single
+            ' baseline even when the available viewport limits that width.
+            Dim left = Math.Max(8, Padding.Left)
+            Dim right = Math.Max(8, Padding.Right)
+            If Not TextElement.UseXamlTextLayout Then
+                TextElement.Padding = New Thickness(0)
+                TextElement.UseXamlTextLayout = True
+                TextElement.TextTrimming = TextTrimming.CharacterEllipsis
+            End If
+            TextElement.TextWrapping = TextWrapping.NoWrap
+            Dim height = Math.Min(Size.Y, TextElement.Size.Y)
+            TextElement.Position = Position + New Vector2(left, (Size.Y - height) / 2)
+            TextElement.Size = New Vector2(Math.Max(0, Size.X - left - right), height)
+        End Sub
     End Class
 
     <Serializable>
@@ -154,7 +175,7 @@ Namespace [Shared].Drawing.UI.Input
             ownerScene = scene
             IsOverlay = True
             Orientation = Orientation.Vertical
-            BackgroundColor = New Color(18, 18, 18, 245)
+            BackgroundColor = New Color(18, 18, 18)
             Padding = New Thickness(4)
             IsOpen = False
             If ownerScene IsNot Nothing Then
