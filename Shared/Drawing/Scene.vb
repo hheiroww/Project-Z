@@ -851,21 +851,26 @@ Namespace [Shared].Drawing
                 End If
             Next
 
-            ' Elements are registered flat for ticking/removal, but their visual
             If EnableFrameProfiling Then
                 _LastLayoutMilliseconds = Diagnostics.Stopwatch.GetElapsedTime(profileStarted).TotalMilliseconds
                 profileStarted = Diagnostics.Stopwatch.GetTimestamp()
             End If
-            ' order is hierarchical.  Sorting here preserves Panel.ZIndex inside
-            ' each parent and promotes an IsOverlay ancestor together with all of
-            ' its descendants above ordinary content added at any later time.
-            If ordered.Any(Function(element) IsEffectivelyVisible(element) AndAlso
-                ((element.BackgroundBlur > 0 AndAlso Quality.EffectsEnabled) OrElse
-                 (element.DrawingEffect IsNot Nothing AndAlso element.DrawingEffect.IsActive))) Then
+            ' Walk ancestors during this scan only for potential effect owners.
+            ' Ordinary elements already check visibility while being drawn.
+            Dim useEffectCanvas = False
+            For Each element In ordered
+                If element.VisualEffect Is Nothing AndAlso element.RenderRotation = 0 AndAlso element.BackgroundBlur <= 0 Then Continue For
+                If Not IsEffectivelyVisible(element) Then Continue For
+                Dim effect = element.DrawingEffect
+                If (element.BackgroundBlur > 0 AndAlso Quality.EffectsEnabled) OrElse (effect IsNot Nothing AndAlso effect.IsActive) Then
+                    useEffectCanvas = True
+                    Exit For
+                End If
+            Next
+            If useEffectCanvas Then
                 DrawXamlEffectCanvas(ordered, gd, viewportRect, ForceClip)
             Else
                 For Each E As SceneElement In ordered
-                    If Not IsEffectivelyVisible(E) Then Continue For
                     DrawElementRecursive(E, gd, viewportRect, ForceClip)
                 Next
             End If
@@ -1132,7 +1137,7 @@ Namespace [Shared].Drawing
         ''' Call this when the window is resized.
         ''' </summary>
         Public Sub UpdateRenderTargetSize()
-            If Not isInitialized Then Return
+            If Not isInitialized OrElse Not UseRenderTarget Then Return
 
             Dim newWidth As Integer = graphicsDevice.PresentationParameters.BackBufferWidth
             Dim newHeight As Integer = graphicsDevice.PresentationParameters.BackBufferHeight
@@ -1324,11 +1329,8 @@ Namespace [Shared].Drawing
             ProjectionHosts.ForEach(Sub(s) s.TargetScene.Initialize(gameTime))
             WhitePlain = Textures.CreateSolidTexture(graphicsDevice, Color.White)
 
-            renderTarget = New RenderTarget2D(graphicsDevice,
-                                              graphicsDevice.PresentationParameters.BackBufferWidth,
-                                              graphicsDevice.PresentationParameters.BackBufferHeight,
-                                              False, graphicsDevice.PresentationParameters.BackBufferFormat,
-                                              DepthFormat.Depth24Stencil8)
+            ' DrawToRenderTarget creates a matching surface on first use.
+            ' Direct scenes need no full-size color or depth allocation here.
 
             If SpriteSettings Is Nothing Then
                 SpriteSettings = New XNA.SpriteBatchPropertySet(SpriteSortMode.Immediate, BlendState.AlphaBlend,
@@ -1457,6 +1459,7 @@ Namespace [Shared].Drawing
             Try
                 Dim shader As Byte()
                 Using stream = GetType(Scene).Assembly.GetManifestResourceStream("ProjectZ.Resources.FXAA.mgfx")
+                    If stream Is Nothing Then Return
                     Using bytes As New IO.MemoryStream()
                         stream.CopyTo(bytes)
                         shader = bytes.ToArray()

@@ -30,7 +30,7 @@ Namespace Windows.ShaderEditing
         Private appliedTheme As WindowAppearanceSettings
         Private revision As Long = -1
         Private nextIdleFrame As Long
-        Private frameReady, closing, promptToClose As Boolean
+        Private frameReady, closing, promptToClose, inFrame As Boolean
         Private failure As Exception
 
         Friend Sub New(documentPath As String, graphJson As String, getAppearance As Func(Of WindowAppearanceSettings),
@@ -93,8 +93,8 @@ Namespace Windows.ShaderEditing
         End Sub
 
         Private Sub FrameTick(sender As Object, args As EventArgs)
-            Dim timer = DirectCast(sender, Forms.Timer)
-            timer.Stop()
+            If inFrame Then Return
+            inFrame = True
             Try
                 If shouldClose() Then closing = True
                 If promptToClose Then
@@ -116,7 +116,7 @@ Namespace Windows.ShaderEditing
                 closing = True
                 windowSurface.Close()
             Finally
-                If Not closing Then timer.Start()
+                inFrame = False
             End Try
         End Sub
 

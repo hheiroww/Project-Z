@@ -67,6 +67,11 @@ internal static class Program
             var vertexField = mesh.GetType().GetField("Vertices", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
             var apply = mesh.GetType().GetMethod("Apply", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
             var vertices = (Microsoft.Xna.Framework.Graphics.VertexPositionColor[])vertexField.GetValue(mesh)!;
+            var plainMesh = meshMethod.Invoke(twenty, new object[] { "Display", true })!;
+            var plain = (Microsoft.Xna.Framework.Graphics.VertexPositionColor[])vertexField.GetValue(plainMesh)!;
+            apply.Invoke(plainMesh, new object[] { Color.Orange });
+            Require(plain.Length > 0 && plain.All(v => v.Color == Color.Orange),
+                "compiled monochrome vertices use the selected foreground");
             bool Yellow(Color c) => c.R > 140 && c.G > 70 && c.B < 90;
             Require(vertices.Any(v => Yellow(v.Color)), "shaped emoji include their COLR/CPAL yellow layers");
             Require(vertices.Any(v => v.Color.R > 180 && v.Color.G < 100 && v.Color.B < 120), "heart emoji retain their red palette layers");
@@ -110,6 +115,7 @@ internal static class Program
                 "compatibility loading also permits asset-free native text");
             Require(resources.TryGetVectorFont("SegoeUI_20", out repeated) && ReferenceEquals(twenty, repeated),
                 "default loading preserves already resolved font instances");
+            FrameCost.Verify(twenty, Require);
             Console.WriteLine($"PASS {checks} vector resolver checks; no UI or graphics device was created.");
             return 0;
         }

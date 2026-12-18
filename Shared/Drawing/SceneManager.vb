@@ -1448,6 +1448,15 @@ Namespace [Shared].Drawing
             If Not resizeInProgress Then viewportResizePending = True
         End Sub
 
+#If WINDOWS Then
+        Private resetWindow As IntPtr
+        Private resetClient, resetBuffer As Point
+
+        Private Shared Function IsResizeEcho(client As Point, buffer As Point, lastClient As Point, lastBuffer As Point) As Boolean
+            Return client = lastClient AndAlso buffer = lastBuffer
+        End Function
+#End If
+
         Private Sub ApplyPendingViewportResize()
             If Not AutoResizeViewport OrElse resizeInProgress OrElse graphicsManager Is Nothing OrElse
                Sender.GraphicsDevice Is Nothing Then Return
@@ -1466,11 +1475,27 @@ Namespace [Shared].Drawing
 
             Dim oldSize As New Point(presentation.BackBufferWidth, presentation.BackBufferHeight)
             Dim newSize As New Point(bounds.Width, bounds.Height)
+#If WINDOWS Then
+            ' A custom WM_NCCALCSIZE handler may expose the whole window as
+            ' its client. Applying a backbuffer size can then grow the HWND
+            ' by another frame width and queue ClientSizeChanged every tick.
+            If nativeHandle <> IntPtr.Zero AndAlso nativeHandle = resetWindow AndAlso
+               IsResizeEcho(newSize, oldSize, resetClient, resetBuffer) Then Return
+#End If
             resizeInProgress = True
             Try
                 graphicsManager.PreferredBackBufferWidth = newSize.X
                 graphicsManager.PreferredBackBufferHeight = newSize.Y
                 graphicsManager.ApplyChanges()
+#If WINDOWS Then
+                resetWindow = IntPtr.Zero
+                If nativeHandle <> IntPtr.Zero AndAlso GetClientRect(nativeHandle, nativeBounds) Then
+                    resetClient = New Point(nativeBounds.Right - nativeBounds.Left, nativeBounds.Bottom - nativeBounds.Top)
+                    Dim applied = Sender.GraphicsDevice.PresentationParameters
+                    resetBuffer = New Point(applied.BackBufferWidth, applied.BackBufferHeight)
+                    resetWindow = nativeHandle
+                End If
+#End If
             Finally
                 resizeInProgress = False
             End Try
