@@ -18,11 +18,21 @@ public static class ShaderGenerator
         ? throw new InvalidDataException("A material graph needs the 3D surface shader.")
         : Generate(document, video: true);
 
+    /// <summary>For hosts that bind every exposed value at b1 on every draw, including defaults.
+    /// Editing an exposed value leaves the compiled program and shader cache key unchanged.</summary>
+    public static string GenerateBoundVideoShader(ShaderDocument document) => document.IsSurface
+        ? throw new InvalidDataException("A material graph needs the 3D surface shader.")
+        : Generate(document, video: true, useBoundValues: true);
+
     public static ShaderVideoAutomationParameter[] GetVideoAutomationParameters(ShaderDocument document)
     {
         document.Validate();
         return ReadVideoAutomationParameters(document);
     }
+
+    /// <summary>Whether a pixel graph contains a generator or a host audio input.</summary>
+    public static bool UsesAudio(ShaderDocument document) =>
+        document.Nodes.Any(node => GeneratorLibrary.UsesAudio(node.Kind));
 
     private static ShaderVideoAutomationParameter[] ReadVideoAutomationParameters(ShaderDocument document)
     {
@@ -38,7 +48,7 @@ public static class ShaderGenerator
         return parameters.ToArray();
     }
 
-    private static string Generate(ShaderDocument document, bool video)
+    private static string Generate(ShaderDocument document, bool video, bool useBoundValues = false)
     {
         var ordered = document.GetEvaluationOrder();
         var output = ordered.Single(node => node.Kind == "Output");
@@ -63,6 +73,7 @@ public static class ShaderGenerator
             source.AppendLine().AppendLine().Append(VideoAutomationHeader);
         source.AppendLine().AppendLine().Append(SharedFunctions);
         source.AppendLine().AppendLine();
+        GeneratorLibrary.EmitFunctions(source, ordered.Where(node => reachable.Contains(node.Id)), video);
         var body = new StringBuilder();
         body.AppendLine(video ? "float4 ProjectZVideoShader(float2 uv : TEXCOORD0) : SV_Target"
                               : "float4 ProjectZShader(SpriteInput input) : PS_TARGET");
@@ -121,7 +132,8 @@ public static class ShaderGenerator
             var literal = FormatNumber(value);
             if (!automation.TryGetValue((node.Id, index), out var parameter))
                 return literal;
-            return $"(ProjectZAutomationEnabled != 0 ? ProjectZAutomationValues[{parameter.Slot / 4}][{parameter.Slot % 4}] : {literal})";
+            var slot = $"ProjectZAutomationValues[{parameter.Slot / 4}][{parameter.Slot % 4}]";
+            return useBoundValues ? slot : $"(ProjectZAutomationEnabled != 0 ? {slot} : {literal})";
         }
 
         string Resolve(ShaderNode node, ShaderPort port)
@@ -200,7 +212,7 @@ public static class ShaderGenerator
         #define SAMPLE_SOURCE(uv) SourceTexture.Sample(SourceSampler, uv)
         """;
 
-    private const string VideoAutomationHeader = """
+    internal const string VideoAutomationHeader = """
         cbuffer ProjectZVideoAutomation : register(b1)
         {
             uint ProjectZAutomationEnabled;

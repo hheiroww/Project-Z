@@ -68,6 +68,8 @@ Namespace Windows.ShaderEditing
         Private compiledGraph As String
         Private pendingRun As Long
         Private pendingRunPublishes As Boolean
+        Private pendingLiveApply As Boolean
+        Private ReadOnly editorAudio As New ShaderAudioFrame()
         Private nextPreview As Long
         Private theme As New WindowAppearanceSettings
 
@@ -79,7 +81,7 @@ Namespace Windows.ShaderEditing
 
         Friend Sub New(manager As SceneManager, owner As Forms.IWin32Window, path As String, graphJson As String,
                        publish As Action(Of Byte(), String), minimize As Action, maximize As Action, close As Action,
-                       takeReceipt As Func(Of ShaderGraphReceipt), hosted As Boolean, surface As Boolean)
+                       takeReceipt As Func(Of ShaderGraphReceipt), hosted As Boolean, surface As Boolean, openPresets As Boolean)
             MyBase.New(manager)
             Me.owner = owner
             Me.publish = publish
@@ -105,6 +107,12 @@ Namespace Windows.ShaderEditing
             AddHandler simple.GraphChanged, AddressOf GraphChanged
             AddHandler material.GraphChanged, AddressOf GraphChanged
             AddHandler advanced.GraphChanged, AddressOf GraphChanged
+            AddHandler advanced.ParameterDragging, Sub()
+                                                      If preferences.LiveApply Then
+                                                          cancellation?.Cancel()
+                                                          QueueAutoRun()
+                                                      End If
+                                                  End Sub
             Bind("New", Sub() Confirm(Sub() SetDocument(CreateNewDocument(), Nothing, keepSaved:=hosted)))
             Bind("Open", Sub() Confirm(AddressOf OpenDocument))
             Bind("Save", Sub() StartSave(exportOnly:=hosted))
@@ -133,7 +141,21 @@ Namespace Windows.ShaderEditing
                                End Sub)
             Bind("PromptDiscard", Sub() CompletePrompt(True))
             Bind("PromptCancel", Sub() CompletePrompt(False))
-            AddHandler Find(Of CheckBox)("AutoRun").CheckedChanged, Sub(oldValue, newValue) QueueAutoRun()
+            Dim live = Find(Of CheckBox)("LiveApply")
+            live.IsChecked = preferences.LiveApply
+            AddHandler live.CheckedChanged, Sub(oldValue, newValue)
+                                                preferences.LiveApply = newValue.GetValueOrDefault()
+                                                preferences.Save()
+                                                SetStatus(If(preferences.LiveApply, "Live Apply is on · Changes update automatically",
+                                                             If(hosted, "Live Apply is off · Apply to update the clip", "Live Apply is off · Run to update the preview")))
+                                                If Not preferences.LiveApply Then
+                                                    pendingLiveApply = False
+                                                    pendingRunPublishes = False
+                                                    compiledGraph = Nothing
+                                                ElseIf history(historyIndex) <> saved Then
+                                                    QueueAutoRun()
+                                                End If
+                                            End Sub
             AddHandler OnKeyDown, AddressOf HandleShortcut
             If hosted Then
                 Find(Of Button)("Save").Text = "Export graph"
@@ -148,6 +170,10 @@ Namespace Windows.ShaderEditing
             ResetImage()
             SetDocument(If(graphJson Is Nothing, CreateNewDocument(), ShaderDocument.Parse(graphJson)), Nothing)
             If path Is Nothing OrElse TryOpen(path) Then StartCompile(False)
+            If openPresets Then
+                Arrange(CInt(root.Size.X), CInt(root.Size.Y))
+                ShowPresetBrowser(True)
+            End If
         End Sub
 
         Private Function Find(Of T As SceneElement)(name As String) As T
@@ -179,8 +205,9 @@ Namespace Windows.ShaderEditing
             header.SetChildPosition(Find(Of Button)("Minimize"), New Vector2(width - 126, 6))
             header.SetChildPosition(Find(Of Button)("Maximize"), New Vector2(width - 86, 6))
             header.SetChildPosition(Find(Of Button)("Close"), New Vector2(width - 46, 6))
-            toolbar.SetChildPosition(Find(Of CheckBox)("AutoRun"), New Vector2(width - 204, 9))
-            toolbar.SetChildPosition(Find(Of Button)("Run"), New Vector2(width - 100, 6))
+            toolbar.SetChildPosition(Find(Of CheckBox)("LiveApply"), New Vector2(width - 201, 9))
+            toolbar.SetChildPosition(Find(Of Button)("Run"), New Vector2(width - 92, 6))
+            Find(Of Button)("Run").Size = New Vector2(82, 30)
             footer.SetChildPosition(Find(Of TextElement)("Backend"), New Vector2(width - 224, 5))
             Find(Of Textbox)("CompilerPanel").Size = New Vector2(284, Math.Max(42, workHeight - 334))
             RequestRender()
@@ -216,11 +243,14 @@ Namespace Windows.ShaderEditing
             Dim initial = Snapshot()
             If Not keepSaved Then saved = initial
             history.Clear() : history.Add(initial) : historyIndex = 0
-            image.VisualEffect?.Dispose() : image.VisualEffect = Nothing
+            pendingLiveApply = False
+            pendingRunPublishes = False
             BindDocument()
             UpdateDocument()
-            SetStatus(If(hosted, "Apply to save the graph to the clip.", "Run to compile and preview the graph."))
-            QueueAutoRun()
+            SetStatus(If(preferences.LiveApply, "Live Apply is on · Changes update automatically",
+                         If(hosted, "Apply to save the graph to the clip.", "Run to compile and preview the graph.")))
+            ' Opening a graph or new draft is always preview-only, even in Live Apply.
+            pendingRun = 1
         End Sub
 
         Private Sub BindDocument()
@@ -277,7 +307,7 @@ Namespace Windows.ShaderEditing
             historyIndex = history.Count - 1
             cancellation?.Cancel()
             UpdateDocument()
-            SetStatus(If(hosted, "Graph changed · Apply to update the clip", "Graph changed · Run to update the preview"))
+            If Not preferences.LiveApply Then SetStatus(If(hosted, "Graph changed · Apply to update the clip", "Graph changed · Run to update the preview"))
             QueueAutoRun()
         End Sub
 
@@ -302,9 +332,10 @@ Namespace Windows.ShaderEditing
             RequestRender()
         End Sub
 
-        Private Sub QueueAutoRun()
-            pendingRunPublishes = Not hosted
-            pendingRun = If(Find(Of CheckBox)("AutoRun").IsChecked.GetValueOrDefault(), Stopwatch.GetTimestamp() + Stopwatch.Frequency * 2 \ 5, 0L)
+        Private Sub QueueAutoRun(Optional forcePreview As Boolean = False)
+            pendingRunPublishes = Not hosted AndAlso preferences.LiveApply
+            pendingLiveApply = hosted AndAlso preferences.LiveApply
+            pendingRun = If(forcePreview, 1L, If(preferences.LiveApply, Stopwatch.GetTimestamp() + Stopwatch.Frequency \ 8, 0L))
         End Sub
 
         Private Sub StartCompile(shouldPublish As Boolean, Optional export As String = Nothing)
@@ -316,7 +347,7 @@ Namespace Windows.ShaderEditing
                 compiledGraph = If(shouldPublish, document.ToJson(), Nothing)
                 cancellation = New CancellationTokenSource()
                 compile = ShaderCompiler.CompileAsync(generatedSource, Backend, compiler, staging, cancellation.Token)
-                If applyingGraph Is Nothing Then SetStatus("Compiling preview…")
+                If Not hosted Then SetStatus("Compiling preview…")
                 RefreshModalState()
             Catch ex As Exception When TypeOf ex Is InvalidDataException OrElse TypeOf ex Is IOException
                 SetError("Shader compilation failed", ex.Message)
@@ -341,11 +372,19 @@ Namespace Windows.ShaderEditing
             End While
             If compile IsNot Nothing AndAlso compile.IsCompleted Then FinishCompile()
             Dim now = Stopwatch.GetTimestamp()
+            UpdatePresetPreview(now)
+            If pendingLiveApply AndAlso applyingGraph Is Nothing AndAlso Not prompt.isVisible Then
+                pendingLiveApply = False
+                If Snapshot() <> saved Then ApplyGraph(live:=True)
+            End If
             If compile Is Nothing AndAlso pendingRun > 0 AndAlso now >= pendingRun Then StartCompile(pendingRunPublishes)
-            If playback.IsRunning AndAlso now >= nextPreview Then
+            If playback.IsRunning AndAlso Not presetBrowser.isVisible AndAlso now >= nextPreview Then
                 nextPreview = now + Stopwatch.Frequency \ 24
                 Find(Of TextElement)("PreviewTime").Text = playback.Elapsed.TotalSeconds.ToString("0.00", CultureInfo.InvariantCulture) & " s"
-                If image.VisualEffect IsNot Nothing Then image.VisualEffect.TimeOverride = CSng(playback.Elapsed.TotalSeconds)
+                If image.VisualEffect IsNot Nothing Then
+                    image.VisualEffect.TimeOverride = CSng(playback.Elapsed.TotalSeconds)
+                    image.VisualEffect.AudioFrame?.FillDemo(playback.Elapsed.TotalSeconds)
+                End If
                 RequestRender()
             End If
         End Sub
@@ -367,6 +406,12 @@ Namespace Windows.ShaderEditing
                 Else
                     Dim replacement = XamlNativeEffect.FromCompiledShader(result.Bytecode)
                     replacement.TimeOverride = CSng(playback.Elapsed.TotalSeconds)
+                    replacement.ShaderGraphJson = document.ToJson()
+                    If ShaderGenerator.UsesAudio(document) Then
+                        replacement.AudioFrame = editorAudio
+                        replacement.AudioSampler = Function(t) ShaderAudioFrame.CreateDemo(t).Values
+                        editorAudio.FillDemo(playback.Elapsed.TotalSeconds)
+                    End If
                     image.VisualEffect?.Dispose()
                     image.VisualEffect = replacement
                     If Not hosted Then SetStatus(If(compiledGraph Is Nothing, "Preview ready · Run to apply", "Shader running"))
@@ -457,8 +502,9 @@ Namespace Windows.ShaderEditing
             RequestRender()
         End Sub
 
-        Private Sub ApplyGraph(Optional continuePrompt As Boolean = False)
+        Private Sub ApplyGraph(Optional continuePrompt As Boolean = False, Optional live As Boolean = False)
             If applyingGraph IsNot Nothing Then Return
+            pendingLiveApply = False
             Try
                 Dim graph = document.ToJson()
                 If Encoding.UTF8.GetByteCount(graph) > ShaderDocument.MaximumGraphBytes Then
@@ -471,7 +517,7 @@ Namespace Windows.ShaderEditing
                 SetStatus("Applying to the clip…")
                 RefreshModalState()
                 pendingRunPublishes = False
-                pendingRun = 1
+                If Not live Then pendingRun = 1
             Catch ex As InvalidDataException
                 SetError("Could not apply graph", ex.Message)
             End Try
@@ -489,7 +535,7 @@ Namespace Windows.ShaderEditing
             End If
             saved = snapshotValue
             UpdateDocument()
-            SetStatus("Applied to the clip")
+            If Not pendingLiveApply AndAlso history(historyIndex) = saved Then SetStatus("Applied to the clip")
             If continuePrompt AndAlso history(historyIndex) = saved Then CompletePrompt(True)
         End Sub
 
@@ -636,7 +682,7 @@ Namespace Windows.ShaderEditing
         Private Sub HandleShortcut(key As Keys, state As KeyboardState)
             If saveTask IsNot Nothing Then Return
             If presetBrowser.isVisible Then
-                If key = Keys.Escape Then ShowPresetBrowser(False)
+                BrowseShortcut(key)
                 Return
             End If
             If prompt.isVisible Then
@@ -656,12 +702,17 @@ Namespace Windows.ShaderEditing
             End Select
         End Sub
 
-        Friend Async Function CancelCompilationAsync() As Task
-            Dim active = cancellation
-            Dim pendingCompile = compile
-            If active Is Nothing Then Return
+        Friend Function CancelCompilationAsync() As Task
+            Dim tasks = Task.WhenAll(StopCompiler(cancellation, compile), StopCompiler(previewCancellation, previewCompile))
             cancellation = Nothing
             compile = Nothing
+            previewCancellation = Nothing
+            previewCompile = Nothing
+            Return tasks
+        End Function
+
+        Private Shared Async Function StopCompiler(active As CancellationTokenSource, pendingCompile As Task(Of ShaderCompileResult)) As Task
+            If active Is Nothing Then Return
             Try
                 Await active.CancelAsync().ConfigureAwait(False)
                 If pendingCompile IsNot Nothing Then Await pendingCompile.ConfigureAwait(False)

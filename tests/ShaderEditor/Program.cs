@@ -8,6 +8,18 @@ using ProjectZ.Shared.Drawing.ThreeD;
 using ProjectZ.Shared.Drawing.UI.Primitives;
 using ProjectZ.Windows.Composition;
 
+if (args is ["--check-gallery", var galleryDirectory])
+{
+    GalleryProbe.Run(galleryDirectory);
+    return;
+}
+
+if (args is ["--render-atlas", var outputDirectory])
+{
+    PresetAtlas.Render(outputDirectory);
+    return;
+}
+
 var graph = ShaderDocument.Create();
 graph.Mode = ShaderMode.Advanced;
 var source = graph.Nodes.Single(node => node.Kind == "Source");
@@ -50,6 +62,16 @@ Require(parameterized.Contains("ProjectZVideoAutomation : register(b1)", StringC
     !ShaderGenerator.Generate(restoredNamed).Contains("ProjectZVideoAutomation", StringComparison.Ordinal),
     "video parameters preserve authored defaults in unbound hosts and the standalone preview");
 CompilePixelShader(parameterized);
+var boundProgram = ShaderGenerator.GenerateBoundVideoShader(namedGraph);
+namedColor.Values[0] = .75;
+Require(boundProgram == ShaderGenerator.GenerateBoundVideoShader(namedGraph),
+    "bound controls update independently of the shader cache key");
+CompilePixelShader(boundProgram);
+var wet = SurfaceMaterials.CreatePreset("clear-water");
+var wetInput = wet.Nodes.First(n => n.Values.Length > 0);
+Require(wet.SetAutomationName(wetInput, 0, "WaterControl") &&
+    SurfaceMaterials.GenerateAutomatableHlsl(ShaderDocument.Parse(wet.ToJson())).Contains("ProjectZAutomationValues[0][0]") &&
+    !SurfaceMaterials.GenerateHlsl(wet).Contains("ProjectZAutomationValues"), "video material automation is opt-in for hosts");
 Require(namedGraph.SetAutomationName(namedColor, 0, "") && namedGraph.SetAutomationName(namedColor, 2, "") &&
     namedColor.AutomationNames is null, "clearing the last automation name restores the original graph representation");
 Console.WriteLine("PASS named shader automation variables round-trip and compile with their authored defaults");
@@ -83,7 +105,8 @@ var presetTool = Environment.GetEnvironmentVariable("PROJECTZ_PRESET_TEST_COMPIL
 var presetStage = Environment.GetEnvironmentVariable("PROJECTZ_PRESET_TEST_STAGE");
 await CheckPresets(presetTool, presetStage);
 await CheckSurfaceMaterials(presetTool, presetStage);
-CheckPresetThumbnails();
+PresetAtlas.Check();
+GeneratorChecks.Run();
 
 if (args.Contains("--desktop", StringComparer.Ordinal))
 {
@@ -91,48 +114,11 @@ if (args.Contains("--desktop", StringComparer.Ordinal))
     await CheckHostedDesktop();
 }
 
-static void CheckPresetThumbnails()
-{
-    var catalog = ShaderPresets.All.Concat(SurfaceMaterials.Presets).ToArray();
-    var thumbnails = typeof(Shaders).Assembly.GetType("ProjectZ.Windows.ShaderEditing.ShaderPresetThumbnails", throwOnError: true)!;
-    const BindingFlags member = BindingFlags.Static | BindingFlags.NonPublic;
-    var tile = thumbnails.GetMethod("CreateTile", member)!;
-    var atlas = thumbnails.GetMethod("CreateAtlas", member)!;
-    var size = (Microsoft.Xna.Framework.Point)thumbnails.GetMethod("AtlasSize", member)!.Invoke(null, [catalog.Length])!;
-    var bounds = thumbnails.GetMethod("TileBounds", member)!;
-    var packed = (Microsoft.Xna.Framework.Color[])atlas.Invoke(null, [catalog])!;
-    var identities = new HashSet<string>();
-    for (int index = 0; index < catalog.Length; index++)
-    {
-        var preset = catalog[index];
-        var swatch = (Microsoft.Xna.Framework.Color[])tile.Invoke(null, [preset])!;
-        var rectangle = (Microsoft.Xna.Framework.Rectangle)bounds.Invoke(null, [index])!;
-        if (rectangle.Width != 48 || rectangle.Height != 48 || swatch.Length != 48 * 48 ||
-            swatch.Any(pixel => pixel.A != 255) || swatch.Distinct().Count() < 12)
-            throw new InvalidOperationException($"{preset.Name} has no usable 48×48 swatch.");
-        byte[] data = MemoryMarshal.AsBytes(swatch.AsSpan()).ToArray();
-        if (!identities.Add(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data))))
-            throw new InvalidOperationException($"{preset.Name} repeats an existing preset swatch.");
-        for (int y = 0; y < 48; y++)
-        {
-            int offset = (rectangle.Y + y) * size.X + rectangle.X;
-            if (!swatch.AsSpan(y * 48, 48).SequenceEqual(packed.AsSpan(offset, 48)) ||
-                packed[offset - 1] != swatch[y * 48] || packed[offset + 48] != swatch[y * 48 + 47])
-                throw new InvalidOperationException($"{preset.Name} does not preserve its pixels and gutters in the shared atlas.");
-        }
-    }
-    using var layout = typeof(Shaders).Assembly.GetManifestResourceStream("ProjectZ.ShaderEditing.ShaderEditorWindow.xaml")!;
-    var markup = System.Xml.Linq.XDocument.Load(layout);
-    var results = markup.Descendants().Single(element => element.Attributes().Any(attribute => attribute.Value == "PresetResults"));
-    Require((int)results.Attribute("ItemHeight")! >= 64 && (int)results.Attribute("Height")! >= 320,
-        $"all {catalog.Length} presets have distinct opaque 48×48 swatches and five complete rows fit the native browser");
-}
-
 static async Task CheckPresets(string? compiler, string? staging)
 {
     var presets = ShaderPresets.All;
-    Require(presets.Count >= 50 && presets.Select(preset => preset.Id).Distinct(StringComparer.Ordinal).Count() == presets.Count,
-        "the catalog provides at least 50 presets with distinct identities");
+    Require(presets.Count >= 84 && presets.Select(preset => preset.Id).Distinct(StringComparer.Ordinal).Count() == presets.Count,
+        "the catalog provides at least 84 presets with distinct identities");
     if ((compiler is null) != (staging is null))
         throw new ArgumentException("Set both PROJECTZ_PRESET_TEST_COMPILER and PROJECTZ_PRESET_TEST_STAGE to compile MonoGame effects.");
     if (compiler is not null && (!File.Exists(Path.Combine(compiler, "mgfxc.dll")) || !Path.IsPathFullyQualified(staging!)))
@@ -171,7 +157,7 @@ static async Task CheckPresets(string? compiler, string? staging)
         }
     }
     Console.WriteLine($"PASS {presets.Count} editable preset graphs and native video shaders" +
-        (compiler is null ? "" : $", plus {presets.Count * 2} MonoGame DirectX 11/12 effect compilations"));
+        (compiler is null ? "" : $", plus {presets.Count * 3} MonoGame DirectX 11/12 and Vulkan effect compilations"));
 }
 
 static async Task CheckSurfaceMaterials(string? compiler, string? staging)

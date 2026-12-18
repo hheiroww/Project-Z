@@ -9,7 +9,8 @@
             <RowDefinition Height="34" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <TextBlock Text="Node properties" Margin="10,7,8,0" FontSize="15" />
+        <TextBlock x:Name="InspectorTitle" Text="Node properties" Margin="10,7,8,0" FontSize="15" />
+        <ComboBox x:Name="InspectorGroups" Margin="6,3,5,3" Visibility="Collapsed" />
         <TextBlock Grid.Row="1" x:Name="InspectorEmpty" Text="Select a node to edit its values." Margin="10,4,8,0" FontSize="12" IsHitTestVisible="False" />
         <ScrollViewer Grid.Row="1" x:Name="InspectorScroll" Visibility="Collapsed" Background="Transparent" Margin="6,0,5,6">
             <StackPanel x:Name="InspectorContent" Spacing="4" Padding="4,2,6,8" />

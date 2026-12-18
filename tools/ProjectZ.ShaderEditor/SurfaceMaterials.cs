@@ -63,8 +63,22 @@ public static class SurfaceMaterials
     }
 
     /// <summary>Generates a material function for a renderer providing surface UVs, time, geometry and lighting.</summary>
-    public static string GenerateHlsl(ShaderDocument document)
+    public static string GenerateHlsl(ShaderDocument document) => Generate(document, false);
+
+    /// <summary>Generates a material with optional controls in the video host's b1 constant buffer.</summary>
+    public static string GenerateAutomatableHlsl(ShaderDocument document) => Generate(document, true);
+
+    private static string Generate(ShaderDocument document, bool video)
     {
+        var named = video ? ShaderGenerator.GetVideoAutomationParameters(document)
+            .ToDictionary(p => (p.NodeId, p.ParameterIndex), p => p.Slot) : null;
+
+        string Parameter(ShaderNode node, int index, double value)
+        {
+            string literal = ShaderGenerator.FormatNumber(value);
+            if (named == null || !named.TryGetValue((node.Id, index), out int slot)) return literal;
+            return $"(ProjectZAutomationEnabled != 0 ? ProjectZAutomationValues[{slot / 4}][{slot % 4}] : {literal})";
+        }
         var ordered = document.GetEvaluationOrder();
         var output = ordered.SingleOrDefault(node => node.Kind == "SurfaceOutput") ??
             throw new InvalidDataException("The shader graph does not have a material output.");
@@ -79,6 +93,7 @@ public static class SurfaceMaterials
                     pending.Push(wire.Source);
 
         var source = new StringBuilder();
+        if (named?.Count > 0) source.AppendLine(ShaderGenerator.VideoAutomationHeader);
         source.AppendLine("#define SAMPLE_SOURCE(uv) float4(1.0, 1.0, 1.0, 1.0)");
         source.AppendLine(ShaderGenerator.SharedFunctions);
         source.AppendLine("#undef SAMPLE_SOURCE");
@@ -117,7 +132,7 @@ public static class SurfaceMaterials
             else
             {
                 expression = node.Kind == "PixelPosition" ? "(uv * 512.0)" :
-                    definition.Expression!(inputs, node.Values.Select(ShaderGenerator.FormatNumber).ToArray());
+                    definition.Expression!(inputs, node.Values.Select((value, index) => Parameter(node, index, value)).ToArray());
             }
             body.AppendLine($"    {ShaderGenerator.TypeName(type)} {name} = {expression};");
             outputs.Add(node.Id, (name, type));

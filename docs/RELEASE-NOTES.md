@@ -1,4 +1,10 @@
-# Project-Z 2026.12.17.1
+# Project-Z 2026.12.17.2
+
+- Browse rendered previews of 84 pixel shaders and eight surface materials. Filter new releases, favorites and recent choices, then audition a single animated graph before loading it.
+- Twenty editable generators support audio input. Nebula Simulator includes parallax, volumetric flight and a deterministic fluid simulation.
+- Live Apply is on by default. A video host can bind editable parameters on pixel and material shaders and supply stereo audio, spectrum history and simulation frames. See [Shader editor](SHADER-EDITOR.md).
+
+## 2026.12.17.1
 
 - Repeated vector text measurements and ordinary pointer hit tests avoid per-call allocations. Monochrome text meshes use less memory.
 - Scene drawing skips duplicate visibility checks and creates offscreen render targets on demand. The animation and device quality paths do less work per frame.

@@ -19,6 +19,7 @@ public sealed class ShaderWorkerProcess
     private readonly object resultLock = new();
     private string appearance;
     private byte[]? latestBytecode;
+    private string? latestEffectGraph;
     private string? latestGraph;
     private int closeRequested;
 
@@ -28,18 +29,28 @@ public sealed class ShaderWorkerProcess
         this(documentPath, appearance, graphJson, false, false) { }
 
     public ShaderWorkerProcess(string? documentPath, string appearance, string? graphJson, bool hosted, bool surface)
+        : this(documentPath, appearance, graphJson, hosted, surface, false, 0, null) { }
+
+    public ShaderWorkerProcess(string? documentPath, string appearance, string? graphJson, bool hosted, bool surface,
+        bool openPresets, long owner, string? title)
     {
         this.appearance = appearance;
-        Completion = RunAsync(documentPath, graphJson, hosted, surface);
+        Completion = RunAsync(documentPath, graphJson, hosted, surface, openPresets, owner, title);
     }
 
     public Task Completion { get; }
 
-    public byte[]? TakeLatestBytecode()
+    public byte[]? TakeLatestBytecode() => TakeLatestEffect(out _);
+
+    // The simulation needs the graph that produced this exact effect, including
+    // if the caller already consumed the independently available graph result.
+    public byte[]? TakeLatestEffect(out string? graph)
     {
         lock (resultLock)
         {
             var result = latestBytecode;
+            graph = latestEffectGraph;
+            latestEffectGraph = null;
             latestBytecode = null;
             return result;
         }
@@ -79,7 +90,7 @@ public sealed class ShaderWorkerProcess
         changes.Writer.TryWrite(true);
     }
 
-    private async Task RunAsync(string? documentPath, string? graphJson, bool hosted, bool surface)
+    private async Task RunAsync(string? documentPath, string? graphJson, bool hosted, bool surface, bool openPresets, long owner, string? title)
     {
         string pipeName = PipeProtocol.Prefix + Guid.NewGuid().ToString("N");
         string basePath = AppContext.BaseDirectory;
@@ -136,7 +147,7 @@ public sealed class ShaderWorkerProcess
                 return;
             }
             await connected.ConfigureAwait(false);
-            var settings = new ShaderWorkerStart(documentPath, Volatile.Read(ref appearance), graphJson, hosted, surface);
+            var settings = new ShaderWorkerStart(documentPath, Volatile.Read(ref appearance), graphJson, hosted, surface, openPresets, owner, title);
             await PipeProtocol.WriteAsync(pipe, new(PipeMessage.Start, JsonSerializer.SerializeToUtf8Bytes(settings)), stop.Token)
                 .ConfigureAwait(false);
             sending = SendChangesAsync(pipe, stop.Token);
@@ -203,6 +214,7 @@ public sealed class ShaderWorkerProcess
                     lock (resultLock)
                     {
                         latestBytecode = result.Bytecode.Length == 0 ? null : result.Bytecode;
+                        latestEffectGraph = latestBytecode == null ? null : result.Graph;
                         latestGraph = result.Graph;
                     }
                     break;
@@ -280,7 +292,7 @@ internal static class ShaderWorkerEntry
                 Func<bool> shouldClose = () => Volatile.Read(ref closeRequested) != 0;
                 Func<ShaderGraphReceipt?> takeReceipt = () => receipts.TryDequeue(out var receipt) ? receipt : null;
                 Action<byte[], string?> publish = (bytes, graph) => results.Writer.TryWrite(PipeProtocol.RunResult(bytes, graph));
-                entry.Invoke(null, [start.DocumentPath, start.Graph, currentAppearance, publish, shouldClose, takeReceipt, start.Hosted, start.Surface]);
+                entry.Invoke(null, [start.DocumentPath, start.Graph, currentAppearance, publish, shouldClose, takeReceipt, start.Hosted, start.Surface, start.OpenPresets, start.Owner, start.Title]);
             }
             finally
             {
@@ -351,7 +363,7 @@ internal static class ShaderWorkerEntry
 }
 
 public sealed record ShaderGraphReceipt(string Graph, string? Error);
-internal sealed record ShaderWorkerStart(string? DocumentPath, string Appearance, string? Graph, bool Hosted, bool Surface);
+internal sealed record ShaderWorkerStart(string? DocumentPath, string Appearance, string? Graph, bool Hosted, bool Surface, bool OpenPresets, long Owner, string? Title);
 internal enum PipeMessage : byte { Start = 1, Appearance, Close, RunResult, Failure, GraphReceipt }
 internal sealed record PipePacket(PipeMessage Type, byte[] Payload);
 

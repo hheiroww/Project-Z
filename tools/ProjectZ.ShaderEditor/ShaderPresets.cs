@@ -6,10 +6,12 @@ public sealed record ShaderPreset(string Id, string Name, string Category, strin
 public static partial class ShaderPresets
 {
     public static IReadOnlyList<ShaderPreset> All { get; } = Array.AsReadOnly(
-        Materials().Concat(Particles()).Concat(ImageEffects()).Concat(MotionEffects()).Concat(Fractals())
+        Materials().Concat(Particles()).Concat(ImageEffects()).Concat(MotionEffects()).Concat(Fractals()).Concat(GeneratorLibrary.Presets())
             .OrderBy(preset => preset.Category, StringComparer.Ordinal)
             .ThenBy(preset => preset.Name, StringComparer.Ordinal)
             .ToArray());
+
+    public static bool IsGenerator(ShaderPreset preset) => preset.Category is "Audio visualizers" or "Generators";
 
     private static ShaderPreset Recipe(string id, string name, string category, string description, string expression,
         string colorNodeName, double[] rgba, string amountNodeName, double amount, string motionNodeName, double motion)

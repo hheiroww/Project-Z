@@ -1,5 +1,8 @@
 Imports Microsoft.Xna.Framework
 Imports Microsoft.Xna.Framework.Graphics
+#If Not PROJECTZ_DESKTOPGL Then
+Imports ProjectZ.ShaderEditor
+#End If
 
 Namespace [Shared].Drawing.UI.Primitives
     Public Enum XamlEffectKind
@@ -37,6 +40,49 @@ Namespace [Shared].Drawing.UI.Primitives
         Private Shared ReadOnly shaderClock As System.Diagnostics.Stopwatch = System.Diagnostics.Stopwatch.StartNew()
         Private compiledShader As Byte()
         Friend Property TimeOverride As Single?
+#If Not PROJECTZ_DESKTOPGL Then
+        ''' <summary>Host-owned audio samples for the next draw. Leave unset for silence.</summary>
+        Public Property AudioFrame As ShaderAudioFrame
+        ''' <summary>Source graph for fixed-step Nebula physics. Supply the same revision as the compiled effect.</summary>
+        Public Property ShaderGraphJson As String
+        ''' <summary>Optional historical audio input, in local seconds, used when replaying a simulation on seek.</summary>
+        Public Property AudioSampler As Func(Of Double, Single())
+        Private audioVectors As Vector4()
+        Private gasTexture As Texture2D
+        Private gasStream As String
+        Private gasStart As Double?
+
+        Private Sub BindGeneratorInputs(device As GraphicsDevice, seconds As Single)
+            Dim samples = shader.Parameters("ProjectZAudio")
+            If samples IsNot Nothing Then
+                If audioVectors Is Nothing Then ReDim audioVectors(ShaderAudioFrame.FloatCount \ 4 - 1)
+                Dim frame = AudioFrame
+                If frame Is Nothing Then
+                    Array.Clear(audioVectors, 0, audioVectors.Length)
+                Else
+                    Dim data = frame.Values
+                    For i = 0 To audioVectors.Length - 1
+                        Dim k = i * 4
+                        audioVectors(i) = New Vector4(data(k), data(k + 1), data(k + 2), data(k + 3))
+                    Next
+                End If
+                samples.SetValue(audioVectors)
+            End If
+            Dim gas = shader.Parameters("ProjectZGas")
+            If gas Is Nothing Then Return
+            If gasStream Is Nothing Then gasStream = Guid.NewGuid().ToString("N")
+            Dim pixels = NebulaSimulation.Render(ShaderGraphJson, Nothing, seconds, gasStream, Nothing, AudioSampler)
+            If pixels Is Nothing Then
+                gas.SetValue(DirectCast(Nothing, Texture2D))
+                Return
+            End If
+            If gasTexture Is Nothing Then
+                gasTexture = New Texture2D(device, NebulaSimulation.Size, NebulaSimulation.Size, False, SurfaceFormat.Vector4)
+            End If
+            gasTexture.SetData(pixels)
+            gas.SetValue(gasTexture)
+        End Sub
+#End If
 
         ''' <summary>Creates a visual effect from MGFX bytecode compiled for the current graphics backend.</summary>
         Public Shared Function FromCompiledShader(bytecode As Byte()) As XamlNativeEffect
@@ -93,6 +139,11 @@ Namespace [Shared].Drawing.UI.Primitives
                 renderer.Direction = Me.Direction : renderer.Color = Me.Color : renderer.Opacity = Me.Opacity * Math.Clamp(quality.ShadowOpacityScale, 0, 2)
                 renderer.compiledShader = Me.compiledShader
                 renderer.TimeOverride = Me.TimeOverride
+#If Not PROJECTZ_DESKTOPGL Then
+                renderer.AudioFrame = Me.AudioFrame
+                renderer.AudioSampler = Me.AudioSampler
+                renderer.ShaderGraphJson = Me.ShaderGraphJson
+#End If
                 Return renderer.Render(device, width, height, draw)
             End If
             If shader Is Nothing Then
@@ -122,7 +173,18 @@ Namespace [Shared].Drawing.UI.Primitives
             If Kind = XamlEffectKind.PassThrough Then Return source
             shader.Parameters("TexelSize")?.SetValue(New Vector2(1.0F / width, 1.0F / height))
             If Kind = XamlEffectKind.CompiledShader Then
-                shader.Parameters("Time")?.SetValue(If(TimeOverride, CSng(shaderClock.Elapsed.TotalSeconds)))
+                Dim seconds = If(TimeOverride, CSng(shaderClock.Elapsed.TotalSeconds))
+#If Not PROJECTZ_DESKTOPGL Then
+                ' A newly attached simulation must not replay the entire application's uptime.
+                If Not TimeOverride.HasValue AndAlso shader.Parameters("ProjectZGas") IsNot Nothing Then
+                    If Not gasStart.HasValue Then gasStart = shaderClock.Elapsed.TotalSeconds
+                    seconds = CSng(shaderClock.Elapsed.TotalSeconds - gasStart.Value)
+                End If
+#End If
+                shader.Parameters("Time")?.SetValue(seconds)
+#If Not PROJECTZ_DESKTOPGL Then
+                BindGeneratorInputs(device, seconds)
+#End If
                 DrawPass(device, source, scratch)
                 Return scratch
             End If
@@ -201,6 +263,12 @@ Namespace [Shared].Drawing.UI.Primitives
                 If reference.TryGetTarget(renderer) Then renderer.Dispose()
             Next
             rendererReferences.Clear() : renderers.Clear()
+#If Not PROJECTZ_DESKTOPGL Then
+            If gasStream IsNot Nothing Then NebulaSimulation.Release(gasStream)
+            gasTexture?.Dispose()
+            gasTexture = Nothing : gasStream = Nothing : gasStart = Nothing : audioVectors = Nothing
+            AudioFrame = Nothing : AudioSampler = Nothing : ShaderGraphJson = Nothing
+#End If
             source?.Dispose() : scratch?.Dispose() : shader?.Dispose() : batch?.Dispose()
             source = Nothing : scratch = Nothing : shader = Nothing : batch = Nothing
         End Sub

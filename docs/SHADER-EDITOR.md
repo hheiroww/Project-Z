@@ -12,11 +12,17 @@ The **Project Z Application (Windows)** sample has a **Shader Editor** button. I
 
 - **Simple** organizes shaders into Color and Alpha channel stacks. Add an input image, color or scalar value, gradient, checkerboard, or noise. Layers can be enabled, reordered, blended and adjusted independently. The inspector has Studio number controls and RGBA/hex color controls.
 - **Advanced** opens the same graph on a node canvas. Search the palette or press **Space**, connect compatible ports, and wire the result to **XAML Output**. Use the wheel to zoom, right-drag to pan, **F** to frame, and **Alt-click** to disconnect an input. Math, channel, UV, time, procedural and custom HLSL expression nodes are available. Simple mode preserves advanced subgraphs it cannot represent as layers.
-- **Presets** opens a searchable library of editable graphs. The 57 pixel-effect presets cover reflections, water, terrain, particles, and image effects. The eight 3D material presets open in Simple with editable channels. Use **Play time** to preview motion.
-- **Run** or **Ctrl+Enter** compiles the shader and applies it to the native preview. Enable **Auto run** to compile after edits. Use **Load image** to provide a preview input and **Play time** for time-dependent effects. **Diagnostics** shows the compiler output.
+- **Presets** opens a searchable library of editable graphs. The gallery shows 84 pixel effects and eight materials in the standalone editor. Hosted editors restrict the list to the supported graph type. Select **New** for the 20 audio-reactive generators. Search by name, category or description, mark favorites, or revisit recently loaded presets. Select a card to see it in motion, press **F11** to expand the preview and **Esc** to return. Choosing a card leaves the draft untouched. Double-click or choose **Use preset** to load it.
+- **Run** or **Ctrl+Enter** compiles the shader and applies it to the native preview. **Live Apply** starts enabled and remembers your preference. Disable it to review edits before you apply them. An invalid edit keeps the last successful result visible. Use **Load image** to provide a preview input and **Play time** for time-dependent effects. **Diagnostics** shows the compiler output.
 - **Save** writes the editable `.pzshader` graph. **Save .fx** exports HLSL source. **Save .mgfx** compiles and exports bytecode for the running application's DirectX backend.
 
 The editor uses the host's `WindowAppearance.Default` unless you pass a separate appearance controller to `ShowEditor`. Updates to its palette, background opacity and DWM blur are applied to an already-open editor. The shell, channel editor, and graph panels are native Project-Z XAML views.
+
+## Working with generators
+
+The gallery uses a repeatable demo signal. A running application supplies its own audio. In the controls, choose standalone output, composite over the input, or export with transparency. Adjust the bass, mid, treble and onset sensitivities separately. Each input exposes its range and optional choices through `ShaderParameter`.
+
+Nebula Simulator has three modes. **2D Parallax** uses layered noise. **Volumetric** marches a camera ray through a shaded gas volume. **Physics Simulation** advances a 128 × 128 velocity, density and heat field at 30 steps per second. Use the seed and gas controls to change the initial state and injection. Higher quality settings increase sampling or solver work. A long jump may need to reconstruct simulation steps.
 
 ## Apply a result at runtime
 
@@ -42,6 +48,17 @@ Use `session.TryTakeGraph(ref graphJson)` with a string initialized to `null` to
 `Shaders.ShowEditorForGraph(graphJson)` opens a draft of the graph. **Save** prompts for a destination. To compile the graph for a D3D11 video pipeline, pass `ShaderDocument.Parse(graphJson)` to `ProjectZ.ShaderEditor.ShaderGenerator.GenerateVideoShader`. The pixel entry point is `ProjectZVideoShader`. Supply the premultiplied source texture at `t0`, the sampler at `s0`, and a 16-byte `b0` constant buffer holding time, inverse texture dimensions and padding in that order. The output is premultiplied RGBA.
 
 Use `ShowEditorForVideoGraph` or `ShowSurfaceEditorForGraph` when the graph belongs to a host project. **Apply** returns the graph for host validation. The host calls `AcknowledgeGraph` with the exact accepted string or `RejectGraph` with the validation message. On acknowledgment the editor marks that revision applied. **Export graph** writes a reusable copy.
+
+## Video controls and audio inputs
+
+Use `Shaders.ShowVideoPresetBrowser(graphJson, appearance)` to start directly in the video gallery. The owned-window variant also takes the owner handle and title. The worker delivers graph updates through the same acceptance protocol as manual Apply. Acknowledge only the graph you accepted.
+
+- `ShaderGenerator.GetVideoAutomationParameters` reports up to 64 slots. Identify a value by node ID and component index within each pass. Rebuild the slot map after graph edits. In HLSL, b1 holds a 16-byte enable header (uint 1 plus padding) followed by 64 floats. `GenerateVideoShader` falls back to authored values when disabled. `GenerateBoundVideoShader` requires the host to populate all named values on every draw and keeps the program identical when only those values change.
+- `SurfaceMaterials.GenerateAutomatableHlsl` enables the optional b1 interface for material hosts. `GenerateHlsl` still embeds constants.
+- For graphs using `ShaderGenerator.UsesAudio`, upload `ShaderAudioFrame.Values` at b2. The 1,892 floats contain four levels (bass, mid, treble and onset), 96 logarithmic bins, 128 signed samples per stereo channel and 16 rows of 96 historical bins, newest first. Supply zeroes for silence. For compiled XAML effects set `XamlNativeEffect.AudioFrame`.
+- For physics, call `NebulaSimulation.Render` with the editable JSON, current parameter array, local time and a unique stream ID per instance and simulation revision. The two callbacks recover parameter and audio values at a given local second for seek and replay. Upload a returned RGBA32F field at t1, and release the stream when finished.
+
+The thumbnail atlas is a checked-in editor resource. To regenerate it after editing a preset, use the DirectX 11 ShaderEditor test executable with `--render-atlas <absolute-output-directory>` and an absolute `PROJECTZ_PRESET_TEST_STAGE` directory. Review the generated PNG and fingerprints together. Run the normal shader tests to validate the atlas and `--check-gallery` for the native UI probe.
 
 ## Assign a 3D surface material
 

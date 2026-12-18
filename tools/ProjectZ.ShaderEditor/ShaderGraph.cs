@@ -103,7 +103,7 @@ public sealed class ShaderDocument
     /// <summary>Names one value for a video host, or removes the name when given empty text.</summary>
     public bool SetAutomationName(ShaderNode node, int parameterIndex, string? name)
     {
-        if (IsSurface || !Nodes.Contains(node) || (uint)parameterIndex >= node.Values.Length)
+        if (!Nodes.Contains(node) || (uint)parameterIndex >= node.Values.Length)
             return false;
         name = name?.Trim();
         if (string.IsNullOrEmpty(name))
@@ -139,7 +139,7 @@ public sealed class ShaderDocument
         var incoming = new Dictionary<Guid, int>();
         var outgoing = new Dictionary<Guid, List<Guid>>();
         var automationNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var isSurface = IsSurface;
+        bool material = IsSurface;
         int outputCount = 0;
 
         foreach (var node in Nodes)
@@ -147,13 +147,15 @@ public sealed class ShaderDocument
             if (node is null || node.Id == Guid.Empty || !nodes.TryAdd(node.Id, node))
                 throw new InvalidDataException("Every shader node needs a unique ID.");
             var definition = ShaderNodes.Get(node.Kind);
+            if (material && GeneratorLibrary.UsesAudio(node.Kind))
+                throw new InvalidDataException("Generators and audio inputs are available only in pixel shader graphs.");
             if (node.Name is null || node.Expression is null || !ValidCoordinate(node.X) || !ValidCoordinate(node.Y) ||
                 node.Values is null || node.Values.Length != definition.Parameters.Count ||
                 node.Values.Any(value => !double.IsFinite(value) || Math.Abs(value) > float.MaxValue))
                 throw new InvalidDataException($"The {definition.Label} node has invalid properties.");
             if (node.AutomationNames is { } exposed)
             {
-                if (isSurface || exposed.Length != node.Values.Length)
+                if (exposed.Length != node.Values.Length)
                     throw new InvalidDataException("Video automation names must correspond to the node's numeric parameters.");
                 foreach (var name in exposed.OfType<string>())
                     if (!ValidAutomationName(name) || !automationNames.Add(name) || automationNames.Count > MaximumAutomationParameters)
@@ -209,7 +211,14 @@ public sealed record ShaderPort(string Name, ShaderValueType Type)
     internal string DefaultExpression { get; init; } = "";
 }
 
-public sealed record ShaderParameter(string Name, double DefaultValue);
+public sealed record ShaderParameter(string Name, double DefaultValue)
+{
+    public double Minimum { get; init; } = -float.MaxValue;
+    public double Maximum { get; init; } = float.MaxValue;
+    public double Step { get; init; } = .01;
+    public string Group { get; init; } = "";
+    public string[] Choices { get; init; } = [];
+}
 
 public sealed class ShaderNodeDefinition
 {

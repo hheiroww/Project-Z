@@ -8,4 +8,7 @@
     <Nullable>enable</Nullable>
     <ProjectZXamlIntegrationImported>true</ProjectZXamlIntegrationImported>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Generators/*.hlsl" LogicalName="Generator.%(Filename).hlsl" />
+  </ItemGroup>
 </Project>

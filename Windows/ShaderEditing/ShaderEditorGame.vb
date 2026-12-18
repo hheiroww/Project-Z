@@ -20,7 +20,8 @@ Namespace Windows.ShaderEditing
         Private ReadOnly publish As Action(Of Byte(), String)
         Private ReadOnly shouldClose As Func(Of Boolean)
         Private ReadOnly takeReceipt As Func(Of ShaderGraphReceipt)
-        Private ReadOnly hosted, surface As Boolean
+        Private ReadOnly hosted, surface, openPresets As Boolean
+        Private ReadOnly owner As IntPtr
         Private manager As SceneManager
         Private scene As ShaderEditorScene
         Private sprite As SpriteBatch
@@ -35,7 +36,7 @@ Namespace Windows.ShaderEditing
 
         Friend Sub New(documentPath As String, graphJson As String, getAppearance As Func(Of WindowAppearanceSettings),
                        publish As Action(Of Byte(), String), shouldClose As Func(Of Boolean), takeReceipt As Func(Of ShaderGraphReceipt),
-                       hosted As Boolean, surface As Boolean)
+                       hosted As Boolean, surface As Boolean, openPresets As Boolean, owner As IntPtr, title As String)
             Me.documentPath = documentPath
             Me.graphJson = graphJson
             Me.getAppearance = getAppearance
@@ -44,13 +45,15 @@ Namespace Windows.ShaderEditing
             Me.takeReceipt = takeReceipt
             Me.hosted = hosted
             Me.surface = surface
+            Me.openPresets = openPresets
+            Me.owner = owner
             Window.Title = "Project-Z shader rendering device " & Environment.ProcessId.ToString(Globalization.CultureInfo.InvariantCulture)
             IsFixedTimeStep = False
             InactiveSleepTime = TimeSpan.Zero
             IsMouseVisible = True
-            Dim work = Forms.Screen.PrimaryScreen.WorkingArea
+            Dim work = If(owner = IntPtr.Zero, Forms.Screen.PrimaryScreen, Forms.Screen.FromHandle(owner)).WorkingArea
             Dim width = Math.Clamp(work.Width - 80, 1010, 1380), height = Math.Clamp(work.Height - 84, 560, 790)
-            windowSurface = New LayeredSceneWindow("Shader Editor · Project-Z", width, height, 43, 130, 1010, 560)
+            windowSurface = New LayeredSceneWindow(If(String.IsNullOrWhiteSpace(title), "Shader Editor · Project-Z", title), width, height, 43, 130, 1010, 560)
             graphics = New GraphicsDeviceManager(Me) With {
                 .PreferredBackBufferWidth = width, .PreferredBackBufferHeight = height, .GraphicsProfile = GraphicsProfile.HiDef,
                 .SynchronizeWithVerticalRetrace = False, .PreferMultiSampling = False}
@@ -58,7 +61,13 @@ Namespace Windows.ShaderEditing
         End Sub
 
         Public Shadows Sub Run()
-            Dim unused = windowSurface.Handle
+            Dim handle = windowSurface.Handle
+            If owner <> IntPtr.Zero Then
+                Marshal.SetLastPInvokeError(0)
+                Dim previous = SetWindowLongPtr(handle, -8, owner)
+                Dim errorCode = Marshal.GetLastPInvokeError()
+                If previous = IntPtr.Zero AndAlso errorCode <> 0 Then Throw New ComponentModel.Win32Exception(errorCode)
+            End If
             RunOneFrame()
             Dim renderHandle = WindowsComposition.ResolveHwnd(Me)
             If renderHandle <> IntPtr.Zero Then ShowWindow(renderHandle, 0)
@@ -83,7 +92,7 @@ Namespace Windows.ShaderEditing
             scene = New ShaderEditorScene(manager, windowSurface, documentPath, graphJson, publish,
                 Sub() windowSurface.WindowState = Forms.FormWindowState.Minimized,
                 Sub() windowSurface.WindowState = If(windowSurface.WindowState = Forms.FormWindowState.Maximized, Forms.FormWindowState.Normal, Forms.FormWindowState.Maximized),
-                AddressOf QueueWindowClose, takeReceipt, hosted, surface)
+                AddressOf QueueWindowClose, takeReceipt, hosted, surface, openPresets)
             scene.Quality.AntiAliasingSamples = 4
             scene.Quality.PpiPerfectText = True
             manager.AddScene("shader-editor", scene)
@@ -233,6 +242,10 @@ Namespace Windows.ShaderEditing
             End If
             MyBase.Dispose(disposing)
         End Sub
+
+        <DllImport("user32.dll", EntryPoint:="SetWindowLongPtrW", SetLastError:=True)>
+        Private Shared Function SetWindowLongPtr(handle As IntPtr, index As Integer, value As IntPtr) As IntPtr
+        End Function
 
         <DllImport("user32.dll")>
         Private Shared Function ShowWindow(hwnd As IntPtr, command As Integer) As Boolean

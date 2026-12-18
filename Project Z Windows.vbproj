@@ -140,6 +140,7 @@
     <EmbeddedResource Include="$(IntermediateOutputPath)XamlEffects.$(ProjectZGraphicsBackend).mgfx" LogicalName="ProjectZ.Resources.XamlEffects.mgfx" />
     <EmbeddedResource Include="$(IntermediateOutputPath)DesktopBlur.$(ProjectZGraphicsBackend).mgfx" LogicalName="ProjectZ.Resources.DesktopBlur.mgfx" />
     <EmbeddedResource Include="$(IntermediateOutputPath)FXAA.$(ProjectZGraphicsBackend).mgfx" LogicalName="ProjectZ.Resources.FXAA.mgfx" Condition="'$(ProjectZGraphicsBackend)' == 'OpenGL' or '$(ProjectZGraphicsBackend)' == 'Vulkan'" />
+    <EmbeddedResource Include="Windows\ShaderEditing\PresetAtlas.png;Windows\ShaderEditing\PresetAtlas.txt" LogicalName="ProjectZ.ShaderEditing.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Windows\ShaderEditing\**\*.xaml" LogicalName="ProjectZ.ShaderEditing.%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>

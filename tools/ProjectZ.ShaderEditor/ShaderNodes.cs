@@ -203,6 +203,7 @@ public static class ShaderNodes
         AddCustom("CustomFloat3", "Custom Vector 3", Float3, source + ".rgb");
         AddCustom("CustomFloat4", "Custom Vector 4", Float4, source);
 
+        GeneratorLibrary.AddNodes(nodes);
         return nodes;
 
         void AddCustom(string kind, string label, ShaderValueType type, string a) =>

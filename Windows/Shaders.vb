@@ -29,6 +29,19 @@ Public NotInheritable Class Shaders
         Return ShowEditorCore(Nothing, graphJson, appearance, hosted:=True)
     End Function
 
+    ''' <summary>Start in the pixel preset gallery without publishing the initial draft to the video host.</summary>
+    Public Shared Function ShowVideoPresetBrowser(graphJson As String, Optional appearance As WindowAppearance = Nothing) As ShaderEditorSession
+        Return ShowOwnedVideoPresetBrowser(graphJson, appearance, IntPtr.Zero, Nothing)
+    End Function
+
+    ''' <summary>Start in the pixel preset gallery with an optional native video host window.</summary>
+    Public Shared Function ShowOwnedVideoPresetBrowser(graphJson As String, appearance As WindowAppearance, owner As IntPtr, title As String) As ShaderEditorSession
+        If graphJson IsNot Nothing AndAlso ShaderDocument.Parse(graphJson).IsSurface Then
+            Throw New IO.InvalidDataException("A video clip shader needs a pixel-effect graph.")
+        End If
+        Return ShowEditorCore(Nothing, graphJson, appearance, hosted:=True, openPresets:=True, owner:=owner, title:=title)
+    End Function
+
     ''' <summary>Opens the 3D material editor. A null graph starts with Clear Water.</summary>
     Public Shared Function ShowSurfaceEditorForGraph(graphJson As String, Optional appearance As WindowAppearance = Nothing) As ShaderEditorSession
         If graphJson IsNot Nothing AndAlso Not ShaderDocument.Parse(graphJson).IsSurface Then
@@ -38,12 +51,13 @@ Public NotInheritable Class Shaders
     End Function
 
     Private Shared Function ShowEditorCore(documentPath As String, graphJson As String, appearance As WindowAppearance,
-                                           Optional hosted As Boolean = False, Optional surface As Boolean = False) As ShaderEditorSession
+                                           Optional hosted As Boolean = False, Optional surface As Boolean = False,
+                                           Optional openPresets As Boolean = False, Optional owner As IntPtr = Nothing, Optional title As String = Nothing) As ShaderEditorSession
 #If PROJECTZ_OPENGL Then
         Throw New PlatformNotSupportedException("The shader editor requires a DirectX build of Project-Z.")
 #Else
         Dim theme = If(appearance, WindowAppearance.Default)
-        Dim host As New ShaderWorkerProcess(documentPath, JsonSerializer.Serialize(theme.Settings), graphJson, hosted, surface)
+        Dim host As New ShaderWorkerProcess(documentPath, JsonSerializer.Serialize(theme.Settings), graphJson, hosted, surface, openPresets, owner.ToInt64(), title)
         Dim handler As EventHandler = Sub(sender, args) host.RefreshAppearance(JsonSerializer.Serialize(theme.Settings))
         AddHandler theme.Changed, handler
         host.RefreshAppearance(JsonSerializer.Serialize(theme.Settings))
@@ -55,7 +69,8 @@ Public NotInheritable Class Shaders
 
     ' Called by the editor worker in its own process. Keep MonoGame's SDL and graphics globals local to that process.
     Private Shared Sub RunEditorWorker(documentPath As String, graphJson As String, appearanceJson As Func(Of String), publish As Action(Of Byte(), String),
-                                       shouldClose As Func(Of Boolean), takeReceipt As Func(Of ShaderGraphReceipt), hosted As Boolean, surface As Boolean)
+                                       shouldClose As Func(Of Boolean), takeReceipt As Func(Of ShaderGraphReceipt), hosted As Boolean, surface As Boolean,
+                                       openPresets As Boolean, owner As Long, title As String)
         If shouldClose() Then Return
         Dim snapshot As String = Nothing
         Dim current As WindowAppearanceSettings = Nothing
@@ -68,7 +83,7 @@ Public NotInheritable Class Shaders
                 End If
                 Return current
             End Function
-        Using game As New ShaderEditorGame(documentPath, graphJson, getAppearance, publish, shouldClose, takeReceipt, hosted, surface)
+        Using game As New ShaderEditorGame(documentPath, graphJson, getAppearance, publish, shouldClose, takeReceipt, hosted, surface, openPresets, New IntPtr(owner), title)
             game.Run()
         End Using
     End Sub
@@ -90,9 +105,11 @@ Public NotInheritable Class ShaderEditorSession
 
     ''' <summary>Consumes the newest successful Run. Call from the application's update or render thread.</summary>
     Public Function TryTakeEffect(ByRef effect As XamlNativeEffect) As Boolean
-        Dim bytecode = host.TakeLatestBytecode()
+        Dim graph As String = Nothing
+        Dim bytecode = host.TakeLatestEffect(graph)
         If bytecode Is Nothing Then Return False
         effect = XamlNativeEffect.FromCompiledShader(bytecode)
+        effect.ShaderGraphJson = graph
         Return True
     End Function
 

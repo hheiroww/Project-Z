@@ -17,6 +17,9 @@ Namespace Windows.ShaderEditing
         Private ReadOnly scene As Scene
         Private ReadOnly graph As ShaderGraphCanvas
         Private ReadOnly inspector As StackPanel
+        Private ReadOnly inspectorGroups As ComboBox
+        Private ReadOnly inspectorTitle As SceneElement
+        Private parameterGroups As ShaderNode() = Array.Empty(Of ShaderNode)()
         Private ReadOnly inspectorScroll As ScrollViewer
         Private ReadOnly inspectorEmpty As TextElement
         Private ReadOnly inspectorPanel As SceneElement
@@ -47,6 +50,7 @@ Namespace Windows.ShaderEditing
 
         Public ReadOnly Property Root As SceneElement
         Public Event GraphChanged As EventHandler
+        Public Event ParameterDragging()
 
         Public Sub New(scene As Scene)
             Me.scene = scene
@@ -70,6 +74,15 @@ Namespace Windows.ShaderEditing
             graphStatus = DirectCast(elements("GraphStatus"), TextElement)
 
             graph = New ShaderGraphCanvas(scene)
+            inspectorTitle = elements("InspectorTitle")
+            inspectorGroups = DirectCast(elements("InspectorGroups"), ComboBox)
+            CompactChoice(inspectorGroups)
+            inspectorGroups.ItemAppearance = Sub(index, row, label) StyleListLabel(label)
+            AddHandler inspectorGroups.SelectionChanged, Sub(sender, index)
+                                                            If rebuildingInspector OrElse index < 0 OrElse index >= parameterGroups.Length Then Return
+                                                            CommitEdits()
+                                                            graph.SelectOnly(parameterGroups(index))
+                                                        End Sub
             DirectCast(elements("CanvasHost"), Grid).AddChild(graph, 0, 0)
             AddHandler graph.SelectionChanged, AddressOf RebuildInspector
             AddHandler graph.Changed, AddressOf NotifyChanged
@@ -102,8 +115,14 @@ Namespace Windows.ShaderEditing
 
         Public Sub SetDocument(value As ShaderDocument)
             CloseContext()
+            Dim surfaceChanged = document Is Nothing OrElse value.IsSurface <> document.IsSurface
             document = value
             graph.SetDocument(value)
+            If parameterGroups.Length > 0 Then
+                Dim selected = parameterGroups.FirstOrDefault(Function(node) node.Kind = "PzNebulaRender")
+                graph.SelectOnly(If(selected, parameterGroups.FirstOrDefault(Function(node) node.Kind = "PzFraming")))
+            End If
+            If surfaceChanged Then FilterPalette(False)
         End Sub
 
         Public Sub Refresh()
@@ -122,6 +141,10 @@ Namespace Windows.ShaderEditing
             settings = value
             ShaderEditorChrome.ApplyTheme(Root, settings)
             inspectorScroll.BackgroundColor = Color.Transparent
+            inspectorGroups.BackgroundColor = settings.BackgroundColor
+            inspectorGroups.DropDownBackgroundColor = settings.SurfaceColor
+            inspectorGroups.DropDownHighlightColor = Color.Lerp(settings.SurfaceColor, settings.AccentColor, 0.35F)
+            inspectorGroups.DropDownIndicatorColor = settings.AccentColor
             paletteResults.BackgroundColor = Color.Transparent
             contextResults.BackgroundColor = Color.Transparent
             contextResults.SelectionColor = Color.Lerp(settings.SurfaceColor, settings.AccentColor, 0.3F)
@@ -149,7 +172,9 @@ Namespace Windows.ShaderEditing
             Dim hint = If(context, contextHint, paletteHint)
             hint.isVisible = search.Text.Length = 0
             Dim query = search.Text.Trim()
-            Dim matches = catalog.Where(Function(node) (node.Label.Contains(query, StringComparison.OrdinalIgnoreCase) OrElse
+            Dim matches = catalog.Where(Function(node) (document Is Nothing OrElse Not document.IsSurface OrElse
+                Not (node.Kind.StartsWith("PzGenerator", StringComparison.Ordinal) OrElse node.Kind.StartsWith("PzAudio", StringComparison.Ordinal))) AndAlso
+                (node.Label.Contains(query, StringComparison.OrdinalIgnoreCase) OrElse
                 node.Category.Contains(query, StringComparison.OrdinalIgnoreCase)) AndAlso (Not context OrElse graph.CanInsert(node, pendingWire))).ToArray()
             If context Then
                 contextMatches = matches
@@ -268,6 +293,17 @@ Namespace Windows.ShaderEditing
                 Next
                 inspectorScroll.ScrollOffset = Vector2.Zero
                 Dim node = graph.InspectedNode
+                Dim generator = document IsNot Nothing AndAlso document.Nodes.Any(Function(item) item.Kind.StartsWith("PzGenerator", StringComparison.Ordinal))
+                inspectorTitle.isVisible = Not generator
+                inspectorGroups.isVisible = generator
+                If generator Then
+                    parameterGroups = document.Nodes.Where(Function(item) item.Values.Length > 0).ToArray()
+                    inspectorGroups.Items = parameterGroups.Select(Function(item) If(String.IsNullOrWhiteSpace(item.Name),
+                        ShaderNodes.Get(item.Kind).Label, item.Name)).ToList()
+                    inspectorGroups.SelectedIndex = Array.IndexOf(parameterGroups, node)
+                Else
+                    parameterGroups = Array.Empty(Of ShaderNode)()
+                End If
                 inspectorEmpty.isVisible = node Is Nothing
                 inspectorScroll.isVisible = node IsNot Nothing
                 If node Is Nothing Then
@@ -283,8 +319,8 @@ Namespace Windows.ShaderEditing
                     AddTextField(node, node.Name, False, Function() node.Name, Sub(value) node.Name = value.Trim())
                 End If
                 For index = 0 To definition.Parameters.Count - 1
-                    AddParameter(node, index, definition.Parameters(index).Name)
-                    If Not document.IsSurface Then AddAutomationName(node, index)
+                    AddParameter(node, index, definition.Parameters(index))
+                    AddAutomationName(node, index)
                 Next
                 If definition.HasExpression Then
                     AddCaption("HLSL expression")
@@ -332,7 +368,7 @@ Namespace Windows.ShaderEditing
 
         Private Sub AddAutomationName(node As ShaderNode, index As Integer)
             Dim read As Func(Of String) = Function() If(node.AutomationNames?(index), String.Empty)
-            AddCaption("Automation name (optional)", True)
+            AddCaption("Automation name", True)
             AddTextField(node, read(), False, read,
                 Sub(value)
                     If Not document.SetAutomationName(node, index, value) Then
@@ -342,13 +378,43 @@ Namespace Windows.ShaderEditing
                 End Sub)
         End Sub
 
-        Private Sub AddParameter(node As ShaderNode, index As Integer, label As String)
+        Private Shared Sub CompactChoice(control As ComboBox)
+            For Each label In control.Children.OfType(Of TextElement)()
+                label.FontScale = 0.72F
+                label.TextWrapping = TextWrapping.NoWrap
+                label.UseXamlTextLayout = True
+            Next
+        End Sub
+
+        Private Sub AddParameter(node As ShaderNode, index As Integer, parameter As ShaderParameter)
+            Dim label = parameter.Name
             AddCaption(label, True)
+            If parameter.Choices.Length > 0 Then
+                Dim choice As New ComboBox(scene) With {
+                    .Items = parameter.Choices.ToList(), .Size = New Vector2(145, 28),
+                    .SelectedIndex = CInt(Math.Clamp(node.Values(index), 0, parameter.Choices.Length - 1)),
+                    .BackgroundColor = settings.BackgroundColor, .DropDownBackgroundColor = settings.SurfaceColor,
+                    .DropDownHighlightColor = Color.Lerp(settings.SurfaceColor, settings.AccentColor, 0.32F),
+                    .DropDownIndicatorColor = settings.AccentColor}
+                CompactChoice(choice)
+                choice.ItemAppearance = Sub(position, row, item) StyleListLabel(item)
+                AddHandler choice.SelectionChanged, Sub(sender, value)
+                                                        If value < 0 OrElse rebuildingInspector OrElse Not document.Nodes.Contains(node) OrElse
+                                                            node.Values(index) = value Then Return
+                                                        node.Values(index) = value
+                                                        graph.UpdateCards()
+                                                        NotifyChanged()
+                                                    End Sub
+                fieldEditors.Add(choice)
+                inspector.Children.Add(choice)
+                Return
+            End If
             Dim box As DragNumberBox
             Dim knob As RotaryKnob = Nothing
             Dim field As SceneElement
             Dim current = node.Values(index)
-            If IsNormalizedParameter(node, label) Then
+            If If(String.IsNullOrEmpty(parameter.Group), IsNormalizedParameter(node, label),
+                  parameter.Minimum = 0 AndAlso parameter.Maximum = 1) Then
                 Dim parser As SceneXamlParser = Nothing
                 field = ShaderEditorChrome.LoadView(scene, "AdvancedShaderParameter.xaml", parser)
                 box = DirectCast(parser.NamedElements("Value"), DragNumberBox)
@@ -362,6 +428,13 @@ Namespace Windows.ShaderEditing
                 fieldEditors.Add(knob)
             Else
                 box = ShaderEditorChrome.CreateValue(scene, label, current)
+                If Not String.IsNullOrEmpty(parameter.Group) Then
+                    box.MinimumValue = Math.Min(parameter.Minimum, current)
+                    box.MaximumValue = Math.Max(parameter.Maximum, current)
+                    box.StepSize = parameter.Step
+                    box.DecimalPlaces = If(parameter.Step >= 1, 0, 3)
+                    box.Value = current
+                End If
                 box.Size = New Vector2(145, 28)
                 field = box
             End If
@@ -390,7 +463,11 @@ Namespace Windows.ShaderEditing
                                                                node.Values(index) = value
                                                                graph.UpdateCards()
                                                                pending = True
-                                                               If Not box.isMouseDown AndAlso (knob Is Nothing OrElse Not knob.isMouseDown) Then commit()
+                                                               If Not box.isMouseDown AndAlso (knob Is Nothing OrElse Not knob.isMouseDown) Then
+                                                                   commit()
+                                                               Else
+                                                                   RaiseEvent ParameterDragging()
+                                                               End If
                                                            End Sub
             AddHandler box.ValueChanged, Sub(value) updateValue(value, False)
             AddHandler box.MouseLeftUp, Sub(p) commit()
@@ -435,6 +512,7 @@ Namespace Windows.ShaderEditing
         Private wire As WireDrag
         Private pendingSelection As Guid?
         Private needsFrame As Boolean
+        Private fitGeneratorOnResize As Boolean
         Private gesture As GraphGesture
 
         Private Enum GraphGesture
@@ -495,6 +573,7 @@ Namespace Windows.ShaderEditing
             document = value
             selectedIds.Clear()
             zOrder.Clear()
+            fitGeneratorOnResize = document.Nodes.Any(Function(node) node.Kind.StartsWith("PzGenerator", StringComparison.Ordinal))
             For Each card In cards.Values
                 Children.Remove(card)
                 card.Dispose()
@@ -547,8 +626,8 @@ Namespace Windows.ShaderEditing
         End Sub
 
         Private Sub ViewportChanged()
-            If needsFrame AndAlso Size.X > 1 AndAlso Size.Y > 1 Then
-                Frame()
+            If (needsFrame OrElse fitGeneratorOnResize) AndAlso Size.X > 1 AndAlso Size.Y > 1 Then
+                Frame(fitAll:=fitGeneratorOnResize)
             Else
                 UpdateCards()
             End If
@@ -783,6 +862,7 @@ Namespace Windows.ShaderEditing
                 pan = originalPan
                 RaiseEvent PaletteRequested(at, ToGraph(at), Nothing)
             Else
+                fitGeneratorOnResize = False
                 pan = originalPan + delta
             End If
             UpdateCards()
@@ -827,6 +907,7 @@ Namespace Windows.ShaderEditing
 
         Private Sub ZoomAtPointer(delta As Integer, local As Point)
             If gesture <> GraphGesture.Idle Then Return
+            fitGeneratorOnResize = False
             Dim anchor = local.ToVector2()
             Dim world = ToGraph(anchor)
             zoom = Math.Clamp(zoom * MathF.Pow(1.16F, delta / 120.0F), 0.16F, 2.75F)
@@ -889,7 +970,7 @@ Namespace Windows.ShaderEditing
             NotifyGraphChanged()
         End Sub
 
-        Private Sub SelectOnly(node As ShaderNode)
+        Friend Sub SelectOnly(node As ShaderNode)
             selectedIds.Clear()
             If node IsNot Nothing Then selectedIds.Add(node.Id)
             RaiseEvent SelectionChanged()
