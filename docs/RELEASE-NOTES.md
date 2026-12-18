@@ -1,4 +1,8 @@
-# Project-Z 2026.12.18.1
+# Project-Z 2026.12.18.2
+
+The GitHub and NuGet READMEs now show heirowSnap with 33% window background opacity and 75% blur alongside five VST3 editors. This documentation release keeps the rendering and audio-reactive shader features of 2026.12.18.1.
+
+## 2026.12.18.1
 
 - All 20 generators now cycle continuously. Set the loop length, flow strength, evolving palette and beat response. Each preset has a distinct phase input that advances one of its own controls as the music plays.
 - Hosts can send accumulated audio motion in the last four floats of the extended audio buffer. The camera stays at the authored zoom.

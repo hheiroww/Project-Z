@@ -1,6 +1,21 @@
 # Showcase capture provenance
 
-The current README media was captured on **2026-10-24** from the installed native
+## Desktop and VST3 gallery
+
+These captures show Project-Z rendering in first-party applications. The VST3 examples use sample signals or offline sessions. The account names and artwork in Daybreak belong to the demo.
+
+| Application | Capture |
+| --- | --- |
+| heirowSnap 26.12.20 | Aurora Signal on the video timeline with heirowEQ in the track effects. The preview uses 33% background opacity and 75% blur. |
+| heirowEQ 1.2.0 | Stereo VST3 insert with a live spectrum and eight EQ nodes. |
+| heirowGranulizer 0.3.5 | Glass Tone in the granular instrument editor. |
+| heirowVisualizer 0.15.16 | Nebula Simulator in the visualization editor. |
+| heirowCrowdShout 1.7.3 | Front Row in the crowd instrument editor. |
+| heirowCollab 2026.12.17.2 | The Daybreak project library in a sample session. |
+
+## October 2026 gallery
+
+The earlier README media was captured on **2026-10-24** from the installed native
 **heirowSnap 26.10.64** application, build
 `d5f4e9d09b32c4a7a98c48a63fa44a71cca8fd2c`.
 

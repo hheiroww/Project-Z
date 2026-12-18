@@ -11,18 +11,18 @@ Build desktop tools, creative applications and game interfaces with a GPU-render
 [![NuGet](https://img.shields.io/nuget/v/ProjectZ?color=21c982&logo=nuget)](https://www.nuget.org/packages/ProjectZ)
 [![Build](https://github.com/hheiroww/Project-Z/actions/workflows/dotnet.yml/badge.svg)](https://github.com/hheiroww/Project-Z/actions/workflows/dotnet.yml)
 
-[Get started](#get-started) · [See it in action](#heirowsnap-built-with-project-z) · [Documentation](#documentation) · [Visual Studio templates](https://github.com/hheiroww/Project-Z/blob/master/ProjectTemplate/VS2026/README.md)
+[Get started](#get-started) · [VST3 gallery](#vst3-gallery) · [Documentation](#documentation) · [Visual Studio templates](https://github.com/hheiroww/Project-Z/blob/master/ProjectTemplate/VS2026/README.md)
 
-![Current heirowSnap gallery and Graphics settings with vibrant native DWM blur over a colorful desktop](https://raw.githubusercontent.com/hheiroww/Project-Z/master/Images/showcase/heirowsnap-glass.png)
+[![heirowSnap showing an animated ringed planet, a multitrack timeline and heirowEQ in the track effects](https://raw.githubusercontent.com/hheiroww/Project-Z/master/Images/showcase/heirowsnap-projectz.png)](https://raw.githubusercontent.com/hheiroww/Project-Z/master/Images/showcase/heirowsnap-projectz.png)
 
-*heirowSnap 26.10.64, built with Project Z. Native glass, sharp vector text and a shared application theme.*
+*heirowSnap 26.12.20 · Aurora Signal. The video editor uses 33% window background opacity and 75% blur. The Soundtrack layer hosts heirowEQ.*
 
 ## Get started
 
 Add the framework to a Windows .NET 11 project:
 
 ```powershell
-dotnet add package ProjectZ --version 2026.12.18.1
+dotnet add package ProjectZ --version 2026.12.18.2
 ```
 
 For a ready-to-run C# or Visual Basic starter, [download the Visual Studio 2026 templates](https://github.com/hheiroww/Project-Z/releases/latest/download/ProjectZ.VisualStudio2026.vsix). Install the **.NET desktop development** workload and **.NET 11 SDK**, install the VSIX, then search **Project-Z** in **File → New → Project**.
@@ -35,13 +35,19 @@ Desktop blur now uses a shared Gaussian shader on DX12, DX11 and OpenGL, with na
 
 Linux and macOS applications use the new `ProjectZ.Linux` and `ProjectZ.macOS` packages with MonoGame DesktopGL. [Platform features, source builds and packaging](https://github.com/hheiroww/Project-Z/blob/master/docs/DESKTOPGL.md).
 
-## heirowSnap built with Project Z
+## VST3 gallery
 
-A native file gallery and Graphics panel share the same transparent theme. Watch the gallery scroll while a colorful desktop moves behind the windows, then explore the native Graphics controls.
+**heirowEQ** draws the stereo spectrum behind eight draggable filter nodes. The white curve shows how the filters combine. Switch to Dynamics for level matching and three-band compression.
 
-![heirowSnap in action: gallery scrolling, native Graphics settings and colorful DWM glass](https://raw.githubusercontent.com/hheiroww/Project-Z/master/Images/showcase/heirowsnap-in-action.gif)
+[![heirowEQ showing the Prism lift preset, a live stereo spectrum and eight EQ nodes](https://raw.githubusercontent.com/hheiroww/Project-Z/master/Images/showcase/heiroweq-projectz.png)](https://raw.githubusercontent.com/hheiroww/Project-Z/master/Images/showcase/heiroweq-projectz.png)
 
-Captured from the installed **26.10.64** app with an offline profile, staged sample images, **16x SSAA** and **anisotropic 16x** filtering. [Full-size gallery](https://raw.githubusercontent.com/hheiroww/Project-Z/master/Images/showcase/heirowsnap-gallery.png) · [Capture details](https://raw.githubusercontent.com/hheiroww/Project-Z/master/Images/showcase/README.md).
+Select an editor to view it at full size.
+
+| heirowGranulizer · Glass Tone | heirowVisualizer · Nebula Simulator |
+| --- | --- |
+| [![Granular instrument with sample and grain controls](https://raw.githubusercontent.com/hheiroww/Project-Z/master/Images/showcase/heirowgranulizer-projectz.png)](https://raw.githubusercontent.com/hheiroww/Project-Z/master/Images/showcase/heirowgranulizer-projectz.png) | [![Nebula Simulator visualizer with volumetric rendering and audio-reactive shader controls](https://raw.githubusercontent.com/hheiroww/Project-Z/master/Images/showcase/heirowvisualizer-projectz.png)](https://raw.githubusercontent.com/hheiroww/Project-Z/master/Images/showcase/heirowvisualizer-projectz.png) |
+| **heirowCrowdShout · Front Row** | **heirowCollab · Daybreak** |
+| [![Crowd instrument and performance controls](https://raw.githubusercontent.com/hheiroww/Project-Z/master/Images/showcase/heirowcrowdshout-projectz.png)](https://raw.githubusercontent.com/hheiroww/Project-Z/master/Images/showcase/heirowcrowdshout-projectz.png) | [![Project artwork, an audio preview and a discussion in the Daybreak demo](https://raw.githubusercontent.com/hheiroww/Project-Z/master/Images/showcase/heirowcollab-projectz.png)](https://raw.githubusercontent.com/hheiroww/Project-Z/master/Images/showcase/heirowcollab-projectz.png) |
 
 ## What you can build
 
@@ -71,7 +77,7 @@ dotnet build "Project Z Windows.vbproj" -c Release -p:UseLocalSocketJack=false
 
 The DX11 fallback is available with `-p:ProjectZGraphicsBackend=DirectX11`; use `OpenGL` for the OpenGL backend. [Examples and solution projects](https://github.com/hheiroww/Project-Z/blob/master/docs/GETTING-STARTED.md#explore-the-solution).
 
-For Windows, Linux and macOS, use the **Project-Z Cross-Platform Desktop** templates (C# or VB) or the **Cross-Platform Scene XAML** template (C#). The [latest framework release](https://github.com/hheiroww/Project-Z/releases/latest) provides one [installable Visual Studio VSIX](https://github.com/hheiroww/Project-Z/blob/master/ProjectTemplate/VS2026/README.md) containing all seven templates, pinned to **2026.12.18.1**.
+For Windows, Linux and macOS, use the **Project-Z Cross-Platform Desktop** templates (C# or VB) or the **Cross-Platform Scene XAML** template (C#). The [latest framework release](https://github.com/hheiroww/Project-Z/releases/latest) provides one [installable Visual Studio VSIX](https://github.com/hheiroww/Project-Z/blob/master/ProjectTemplate/VS2026/README.md) containing all seven templates, pinned to **2026.12.18.2**.
 
 ## Documentation
 
@@ -83,6 +89,10 @@ For Windows, Linux and macOS, use the **Project-Z Cross-Platform Desktop** templ
 - [Third-party notices](https://github.com/hheiroww/Project-Z/blob/master/THIRD-PARTY-NOTICES.md)
 
 ## Current release
+
+**2026.12.18.2** adds the desktop and VST3 gallery. It includes the continuously animated audio-reactive generators from **2026.12.18.1**, the shader browser from **2026.12.17.2** and the text, hit testing and blur improvements from **2026.12.17.1**.
+
+### Earlier releases
 
 **2026.12.10.1** keeps the desktop backdrop responsive while windows move and resize, reuses capture buffers, and exposes `DesktopBackdrop.RenderRevision` for applications that throttle idle drawing. [Desktop blur and host integration](https://github.com/hheiroww/Project-Z/blob/master/docs/DESKTOP-BLUR.md).
 
