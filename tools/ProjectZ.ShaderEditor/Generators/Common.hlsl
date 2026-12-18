@@ -73,13 +73,23 @@ struct PzContext
     float scale;
     float shimmer;
     float warp;
+    float phase;
+    float flow;
+    float impact;
+    float pulse;
+    float drift;
 };
 
-PzContext PzBegin(float2 uv, float4 low, float4 high, float4 framing, float4 lighting, float4 motion, float4 response, float4 finish)
+PzContext PzBegin(float2 uv, float4 low, float4 high, float4 framing, float4 lighting, float4 motion, float4 response, float4 finish, float4 cycle, float pzClock)
 {
     PzContext c;
     c.levels = saturate(ProjectZAudio[0]) * clamp(response, 0.0, 3.0);
-    c.time = Time * clamp(motion.x, 0.0, 4.0);
+    c.time = pzClock;
+    c.phase = PzTau * pzClock / clamp(cycle.x, 1.0, 120.0);
+    c.flow = clamp(cycle.y, 0.0, 2.0);
+    c.drift = clamp(cycle.z, 0.0, 2.0);
+    c.impact = clamp(cycle.w, 0.0, 2.0);
+    c.pulse = c.impact * saturate(.67 * ProjectZAudio[473].y * response.x + .28 * c.levels.w + .18 * c.levels.x);
     c.seed = fmod(abs(floor(finish.z + .5)), 65536.0);
     c.detail = saturate(finish.w);
     c.glow = clamp(lighting.z, 0.0, 3.0);
@@ -91,7 +101,7 @@ PzContext PzBegin(float2 uv, float4 low, float4 high, float4 framing, float4 lig
     c.scale = clamp(framing.z, .2, 4.0);
     c.cool = max(0.0, low.rgb) * saturate(low.a);
     c.warm = max(0.0, high.rgb) * saturate(high.a);
-    float zoom = clamp(framing.x, .2, 4.0) * (1.0 + .09 * c.amplitude * c.levels.x);
+    float zoom = clamp(framing.x, .2, 4.0);
     float2 p = (uv - .5) * float2(max(.01, TexelSize.y / max(TexelSize.x, .000001)), 1.0) * 2.0 / zoom;
     // A gentle radial warp remains controllable even for kernels without their own distortion model.
     p *= 1.0 + c.warp * .071 * saturate(dot(p, p));
@@ -105,7 +115,9 @@ float4 PzFinish(PzContext c, float2 uv, float4 lighting, float4 finish, float3 e
 {
     float3 axis = float3(.57735027, .57735027, .57735027);
     float s, k;
-    sincos(radians(lighting.y), s, k);
+    float drift = c.drift * (34 * sin(c.phase + c.seed) + 15 * sin(3 * c.phase + c.seed * .27)
+        + 12 * c.pulse + 8 * c.levels.y);
+    sincos(radians(lighting.y + drift), s, k);
     emission = emission * k + cross(axis, emission) * s + axis * dot(axis, emission) * (1.0 - k);
     float flicker = 1.0 + c.shimmer * (.13 * c.levels.z + .038 * sin(c.time * 8.0 + c.seed));
     float exposure = clamp(lighting.x, 0.0, 4.0) * flicker * (1.0 + .25 * c.levels.w + .045 * c.levels.y);

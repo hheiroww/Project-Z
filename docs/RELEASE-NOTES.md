@@ -1,4 +1,9 @@
-# Project-Z 2026.12.17.2
+# Project-Z 2026.12.18.1
+
+- All 20 generators now cycle continuously. Set the loop length, flow strength, evolving palette and beat response. Each preset has a distinct phase input that advances one of its own controls as the music plays.
+- Hosts can send accumulated audio motion in the last four floats of the extended audio buffer. The camera stays at the authored zoom.
+
+## 2026.12.17.2
 
 - Browse rendered previews of 84 pixel shaders and eight surface materials. Filter new releases, favorites and recent choices, then audition a single animated graph before loading it.
 - Twenty editable generators support audio input. Nebula Simulator includes parallax, volumetric flight and a deterministic fluid simulation.

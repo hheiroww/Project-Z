@@ -1,9 +1,12 @@
 float4 PzFireworks(float2 uv, float4 low, float4 high, float4 framing, float4 lighting,
-    float4 motion, float4 response, float4 finish, float4 design)
+    float4 motion, float4 response, float4 finish, float4 cycle, float pzClock, float4 design)
 {
-    PzContext c = PzBegin(uv, low, high, framing, lighting, motion, response, finish);
+    PzContext c = PzBegin(uv, low, high, framing, lighting, motion, response, finish, cycle, pzClock);
     float2 p = c.p / c.scale;
-    float3 rgb = 0;
+    float t = c.time;
+    float beat = c.pulse * c.amplitude;
+    float haze = PzFractal(p * 2.5 + float2(.48 * t, c.seed + .23 * t));
+    float3 rgb = c.cool * (.036 + .27 * haze * haze);
     float mask = 0;
     int count = (int)clamp(round(design.x), 1, 9);
     float rays = clamp(round(design.y * c.density), 5, 96);
@@ -28,27 +31,30 @@ float4 PzFireworks(float2 uv, float4 low, float4 high, float4 framing, float4 li
     mask += attack * streak;
     [loop] for(int i = 0; i < count; i++)
     {
-        float phase = c.time * .59 + i * .613;
+        float phase = c.time * .83 + i * .613;
         float age = frac(phase);
         float seed = c.seed + floor(phase) * 115 + i * 32;
         float2 origin = (float2(PzHash(seed), PzHash(seed + 31)) - .5) * float2(2.57, 1.36) - float2(0, .19);
         float2 q = p - origin;
+        q.x += c.flow * .16 * age * sin(t * 2 + seed);
         q.y -= clamp(design.z, 0, 2) * age * age;
         float a = atan2(q.y, q.x + .00001) / PzTau + .5;
-        float radial = a * rays + c.warp * sin(age * 3 + a * 4);
+        float radial = a * rays + c.warp * sin(age * 3 + a * PzTau * 4) + .89 * c.flow * length(q);
         float key = floor(radial);
         float rand = PzHash(key + seed);
         float drive = c.levels.w + PzHistory(frac(i * .257), age) * .87;
-        float radius = (1.0 - exp(-age * 3)) * (.39 + .4 * rand) * (1.0 + drive * c.amplitude * .32);
+        float radius = (1.0 - exp(-age * 3.8)) * (.53 + .56 * rand) * (1.0 + drive * c.amplitude * .23 + .09 * beat);
         float d = length(q);
         float arc = abs(frac(radial) - .5) * PzTau * max(.05, d) / rays;
-        float head = PzGlow(length(float2(arc, radius - d)), 108);
-        float tail = saturate(1.0 - (radius - d) / clamp(design.w, .01, .65)) * step(d, radius) * PzGlow(arc, 194);
+        float head = PzGlow(length(float2(arc, radius - d)), 76);
+        float tail = saturate(1.0 - (radius - d) / clamp(design.w * 1.54, .01, .93)) * step(d, radius) * PzGlow(arc, 103);
         float pulse = .65 + .35 * sin(rand * 27 + c.time * 19);
-        float sparks = (head * 3.0 + tail * pulse) * (1.0 - age * age) * (1.0 + drive);
+        float split = PzGlow(arc - .049 * age, 143) * PzGlow(d - radius * .61, 15);
+        float sparks = (head * 3 + tail * pulse * 1.8 + split * 1.6) * (1 - age * age) * (1 + drive);
         float3 color = lerp(c.cool, c.warm, PzHash(seed + 73));
         rgb += color * c.light * sparks * (1.0 + drive);
-        rgb += c.glow * color * (PzGlow(d, 18) * exp(-age * 11) * 4 + .07 * PzGlow(d - radius, 12) * (1.0 - age));
+        rgb += c.glow * color * (PzGlow(d, 9) * exp(-age * 8) * 6 + (.19 + .54 * haze) * PzGlow(d - radius, 5) * (1.0 - age));
+        rgb += head * c.light * (1.0 - age) * 2.3;
         mask += sparks;
     }
     return PzFinish(c, uv, lighting, finish, rgb, mask);

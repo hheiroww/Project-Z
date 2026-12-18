@@ -10,7 +10,9 @@ public sealed class ShaderAudioFrame
     public const int SpectrumSize = 96, WaveSize = 128, HistoryRows = 16;
     public const int SpectrumOffset = 4, LeftOffset = SpectrumOffset + SpectrumSize,
         RightOffset = LeftOffset + WaveSize, HistoryOffset = RightOffset + WaveSize;
-    public const int FloatCount = HistoryOffset + SpectrumSize * HistoryRows;
+    // Two accumulated phase offsets (in radians), a low-band impulse and a treble envelope.
+    public const int MotionOffset = HistoryOffset + SpectrumSize * HistoryRows;
+    public const int FloatCount = MotionOffset + 4;
 
     public float[] Values { get; } = new float[FloatCount];
 
@@ -30,6 +32,10 @@ public sealed class ShaderAudioFrame
         Values[1] = .4f + .28f * MathF.Sin(t * 4.8f);
         Values[2] = .33f + .24f * MathF.Cos(t * 17);
         Values[3] = MathF.Exp(-phase * 7);
+        Values[MotionOffset] = .94f * (MathF.Floor(t * 2) + (1 - MathF.Exp(-phase * 5)) / (1 - MathF.Exp(-5)));
+        Values[MotionOffset + 1] = MathF.Exp(-phase * 5);
+        Values[MotionOffset + 2] = .58f * t + .06f * MathF.Sin(4.8f * t);
+        Values[MotionOffset + 3] = Values[2];
         for (int i = 0; i < WaveSize; i++)
         {
             float p = MathF.Tau * i / (WaveSize - 1);

@@ -59,7 +59,6 @@ internal static class PresetAtlas
             var preset = Catalog[i];
             Console.WriteLine($"Rendering {i+1}/{Catalog.Length} {preset.Name}");
             using var effect = XamlNativeEffect.FromCompiledShader(shaders[i]);
-            clock.SetValue(effect, (float)Seconds);
             var graph = preset.CreateDocument();
             effect.ShaderGraphJson = graph.ToJson();
             if (ShaderGenerator.UsesAudio(graph))
@@ -67,15 +66,22 @@ internal static class PresetAtlas
                 effect.AudioFrame = ShaderAudioFrame.CreateDemo(Seconds);
                 effect.AudioSampler = t => ShaderAudioFrame.CreateDemo(t).Values;
             }
-            var source = (Texture2D)render.Invoke(effect, [device, width, height, (Action)(() =>
+            Color[] Frame(float time)
             {
-                batch.Begin(blendState: BlendState.Opaque);
-                batch.Draw(demo, new Rectangle(0, 0, width, height), Color.White);
-                batch.End();
-            }), null])!;
-            device.SetRenderTarget(null);
-            var rendered = new Color[width * height];
-            source.GetData(rendered);
+                clock.SetValue(effect, time);
+                var source = (Texture2D)render.Invoke(effect, [device, width, height, (Action)(() =>
+                {
+                    batch.Begin(blendState: BlendState.Opaque);
+                    batch.Draw(demo, new Rectangle(0, 0, width, height), Color.White);
+                    batch.End();
+                }), null])!;
+                device.SetRenderTarget(null);
+                var frame = new Color[width * height];
+                source.GetData(frame);
+                return frame;
+            }
+            var rendered = Frame((float)Seconds);
+            if (ShaderPresets.IsGenerator(preset)) CheckLoop(preset, graph, effect, Frame);
             var bounds = Bounds(i);
             for (int y = -1; y <= tile.Height; ++y)
             for (int x = -1; x <= tile.Width; ++x)
@@ -92,6 +98,35 @@ internal static class PresetAtlas
         using (var png = File.Create(Path.Combine(output, "PresetAtlas.png")))
             image.SaveAsPng(png, Size.X, Size.Y);
         File.WriteAllLines(Path.Combine(output, "PresetAtlas.txt"), Catalog.Select(Fingerprint));
+    }
+
+    // Hold the audio constant so changes in the soundtrack cannot hide a frozen
+    // generator or introduce a false discontinuity at the end of its cycle.
+    static void CheckLoop(ShaderPreset preset, ShaderDocument graph, XamlNativeEffect effect, Func<float, Color[]> frame)
+    {
+        var controls = ShaderGenerator.GetVideoAutomationParameters(graph);
+        float Default(string name) => (float)controls.Single(p => p.Name == name).DefaultValue;
+        float duration = Default("LoopSeconds") / Default("Speed");
+        if (!float.IsFinite(duration) || duration <= 0) throw new InvalidDataException($"Invalid loop duration for {preset.Name}.");
+
+        Color[] CheckSignal(ShaderAudioFrame signal)
+        {
+            effect.AudioFrame = signal;
+            effect.AudioSampler = _ => signal.Values;
+            var first = frame(0);
+            var interior = frame(duration * .31f);
+            if (!first.AsSpan().SequenceEqual(frame(duration)))
+                throw new InvalidDataException($"Loop endpoints differ for {preset.Name}.");
+            if (first.AsSpan().SequenceEqual(interior))
+                throw new InvalidDataException($"No motion in {preset.Name}.");
+            return interior;
+        }
+
+        var quiet = CheckSignal(new ShaderAudioFrame());
+        var music = CheckSignal(ShaderAudioFrame.CreateDemo(1.375));
+        if (quiet.AsSpan().SequenceEqual(music))
+            throw new InvalidDataException($"No audio response in {preset.Name}.");
+        Console.WriteLine($"PASS {preset.Name} loops at {duration}s with fixed audio and silence, moves and reacts to audio.");
     }
 
     public static void Check()

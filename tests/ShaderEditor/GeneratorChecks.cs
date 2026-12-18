@@ -15,6 +15,8 @@ internal static class GeneratorChecks
             var parameters = ShaderGenerator.GetVideoAutomationParameters(document);
             var names = parameters.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
             Check(parameters.Length <= ShaderDocument.MaximumAutomationParameters && targets.All(names.Contains), preset.Name + " automation targets");
+            Check(names.Contains("LoopSeconds") && names.Contains("BeatDrive") && names.Count(n => n.EndsWith("Phase")) == 1,
+                preset.Name + " unique musical phase target");
             foreach (var p in parameters)
             {
                 var node = document.Nodes.Single(n => n.Id == p.NodeId);
@@ -25,7 +27,7 @@ internal static class GeneratorChecks
             var source = ShaderGenerator.GenerateVideoShader(document);
             Check(ShaderGenerator.UsesAudio(document) &&
                 source.Contains("ProjectZVideoAutomation : register(b1)") && source.Contains("ProjectZVideoAudio : register(b2)") &&
-                source.Contains("ProjectZAudio[473]") && source.Contains("ProjectZGas : register(t1)") == (preset.Id == "nebula-simulator"),
+                source.Contains("ProjectZAudio[474]") && source.Contains("PzLoop") && source.Contains("ProjectZGas : register(t1)") == (preset.Id == "nebula-simulator"),
                 preset.Name + " independent video inputs");
         }
 
@@ -42,8 +44,10 @@ internal static class GeneratorChecks
         }
         var silence = new ShaderAudioFrame();
         var demo = ShaderAudioFrame.CreateDemo(1.375);
-        Check(ShaderAudioFrame.FloatCount == 1892 && silence.Values.All(v => v == 0) &&
-            demo.Values.All(v => float.IsFinite(v) && Math.Abs(v) <= 1) &&
+        Check(ShaderAudioFrame.FloatCount == 1896 && silence.Values.All(v => v == 0) &&
+            demo.Values.All(float.IsFinite) && demo.Values.Take(ShaderAudioFrame.MotionOffset).All(v => Math.Abs(v) <= 1) &&
+            demo.Values[ShaderAudioFrame.MotionOffset] > ShaderAudioFrame.CreateDemo(1).Values[ShaderAudioFrame.MotionOffset] &&
+            demo.Values[^3] is >= 0 and <= 1 && demo.Values[^1] is >= 0 and <= 1 &&
             demo.Values.SequenceEqual(ShaderAudioFrame.CreateDemo(1.375).Values) &&
             demo.Values.AsSpan(ShaderAudioFrame.HistoryOffset, 96).SequenceEqual(demo.Values.AsSpan(ShaderAudioFrame.SpectrumOffset, 96)),
             "audio layout, silence, deterministic editor signal and newest spectrum");

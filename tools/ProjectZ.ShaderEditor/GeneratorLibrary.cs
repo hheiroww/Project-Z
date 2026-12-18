@@ -11,7 +11,14 @@ internal static class GeneratorLibrary
         int Cool, int Warm, int Seed, Group? Design = null, bool Visualizer = false)
     {
         public string Kind => "PzGenerator" + Kernel;
-        public Group[] Controls => Design is null ? [.. Shared, .. Nebula] : [.. Shared, Design];
+        public Group[] Controls
+        {
+            get
+            {
+                var drive = G(Kernel + "Accent", "Beat motion", P(Accent(Kernel).Name, 0, -65536, 65536));
+                return Design is null ? [.. Shared, .. Nebula, drive] : [.. Shared, Design, drive];
+            }
+        }
     }
 
     private static ShaderParameter P(string name, double value, double min = 0, double max = 1, double step = .01) =>
@@ -29,7 +36,8 @@ internal static class GeneratorLibrary
         G("Lighting", "Light and color", P("Exposure", 1.18, 0, 4), P("Hue", 0, -180, 180, 1), P("Glow", .8, 0, 3), P("ParticleBrightness", 1, 0, 3)),
         G("Motion", "Motion", P("Speed", 1, 0, 4), P("Density", 1, 0, 3), P("Shimmer", .55, 0, 2), P("WaveAmplitude", 1, 0, 3)),
         G("Response", "Audio response", P("BassSensitivity", .84, 0, 3), P("MidSensitivity", .75, 0, 3), P("TrebleSensitivity", .64, 0, 3), P("OnsetSensitivity", .8, 0, 3)),
-        G("Finish", "Output", Choice("Composite", 0, "Standalone", "Overlay", "Transparent"), P("Opacity", 1), P("Seed", 7, 0, 65535, 1), P("Detail", .72))
+        G("Finish", "Output", Choice("Composite", 0, "Standalone", "Overlay", "Transparent"), P("Opacity", 1), P("Seed", 7, 0, 65535, 1), P("Detail", .72)),
+        G("Cycle", "Loop and rhythm", P("LoopSeconds", 16, 1, 120, .1), P("Flow", 1, 0, 2), P("PaletteDrift", .65, 0, 2), P("BeatDrive", 1, 0, 2))
     ];
 
     private static readonly Group[] Nebula =
@@ -141,8 +149,8 @@ internal static class GeneratorLibrary
             [Port("Frequency", Float, "uv.x"), Port("Age", Float, "uv.y")], [],
             (i, _) => $"PzHistory({i[0]}, {i[1]})"));
         foreach (var group in Recipes.SelectMany(recipe => recipe.Controls).DistinctBy(group => group.Kind))
-            nodes.Add(new(group.Kind, group.Label, "Generator controls", Float4, [], group.Fields,
-                (_, values) => $"float4({string.Join(", ", values)})"));
+            nodes.Add(new(group.Kind, group.Label, "Generator controls", group.Fields.Length == 1 ? Float : Float4, [], group.Fields,
+                (_, values) => values.Length == 1 ? values[0] : $"float4({string.Join(", ", values)})"));
         foreach (var recipe in Recipes)
         {
             var inputs = new List<ShaderPort>
@@ -150,10 +158,72 @@ internal static class GeneratorLibrary
                 Port("UV", Float2, "uv"), Port("Shadow", Float4, Color(recipe.Cool)), Port("Highlight", Float4, Color(recipe.Warm))
             };
             foreach (var group in recipe.Controls)
-                inputs.Add(Port(group.Label, Float4, "float4(" + string.Join(", ", group.Fields.Select(p => ShaderGenerator.FormatNumber(p.DefaultValue))) + ")"));
+                inputs.Add(group.Fields.Length == 1 ? Port(group.Label, Float, "0.0") : Port(group.Label, Float4, "float4(" + string.Join(", ", group.Fields.Select(p => ShaderGenerator.FormatNumber(p.DefaultValue))) + ")"));
             nodes.Add(new(recipe.Kind, recipe.Title, recipe.Visualizer ? "Audio visualizers" : "Generators", Float4, inputs.ToArray(), [],
-                (i, _) => $"Pz{recipe.Kernel}({string.Join(", ", i)})"));
+                (i, _) => $"PzLoop{recipe.Kernel}({string.Join(", ", i)})"));
         }
+    }
+
+    // Each generator gets an independently keyable phase input. Audio contributes
+    // integrated travel, so a transient advances the motion instead of undoing it
+    // when its envelope decays. Values are offsets from the authored design.
+    private static (string Name, string Component, double Range) Accent(string kernel) => kernel switch
+    {
+        "Nebula" => ("SwirlPhase", "d0.z", .54),
+        "Tunnel" => ("TwistPhase", "d0.y", .85),
+        "Skyline" => ("RiverPhase", "d0.z", .096),
+        "Scope" => ("PersistencePhase", "d0.w", .21),
+        "Ribbon" => ("SpreadPhase", "d0.x", .20),
+        "Waterfall" => ("SlopePhase", "d0.y", .24),
+        "Polar" => ("PetalPhase", "d0.x", .19),
+        "Harp" => ("FanPhase", "d0.y", .31),
+        "Crown" => ("SpinePhase", "d0.y", 2.8),
+        "Sand" => ("ResonancePhase", "d0.z", .13),
+        "Magnetic" => ("PolePhase", "d0.x", .38),
+        "Radio" => ("SpacingPhase", "d0.y", .14),
+        "Branches" => ("ArcPhase", "d0.y", .41),
+        "Diffraction" => ("DispersionPhase", "d0.z", .37),
+        "Prism" => ("RefractionPhase", "d0.z", .39),
+        "Ink" => ("CurlPhase", "d0.y", .54),
+        "Orrery" => ("OrbitPhase", "d0.y", .31),
+        "Origami" => ("BloomPhase", "d0.w", .36),
+        "Membrane" => ("TensionPhase", "d0.y", .51),
+        "Fireworks" => ("TrailPhase", "d0.w", .19),
+        _ => throw new InvalidOperationException("Missing generator motion channel.")
+    };
+
+    private static void EmitCycle(StringBuilder source, Recipe r)
+    {
+        var accent = Accent(r.Kernel);
+        int count = r.Design is null ? Nebula.Length : 1;
+        string fields = string.Join(", ", Enumerable.Range(0, count).Select(i => $"float4 d{i}"));
+        string design = string.Join(", ", Enumerable.Range(0, count).Select(i => $"d{i}"));
+        string args = "uv, low, high, framing, lighting, motion, response, finish, cycle";
+        // Overlap the last eighth with the lead-in. No reversal, pause or reset of
+        // a nonperiodic noise field. Both samples share the same music and gas.
+        source.AppendLine($$"""
+            float4 PzLoop{{r.Kernel}}(float2 uv, float4 low, float4 high, float4 framing, float4 lighting,
+                float4 motion, float4 response, float4 finish, float4 cycle, {{fields}}, float accent)
+            {
+                float duration = clamp(cycle.x, 1.0, 120.0);
+                float elapsed = Time * clamp(motion.x, 0.0, 4.0);
+                float u = frac(elapsed / duration);
+                float offset = min(1.6, duration * .125);
+                float head = u * duration + offset;
+                float4 energy = ProjectZAudio[473];
+                float travel = clamp(cycle.w, 0, 2) * (energy.x * clamp(response.x, 0, 3) + energy.z * clamp(response.y, 0, 3));
+                float phase = u * PzTau + accent + travel + finish.z * .17;
+                float shape = .68 * sin(phase * 2) + .32 * sin(phase * 3 + .9);
+                {{accent.Component}} += {{ShaderGenerator.FormatNumber(accent.Range)}} * clamp(cycle.y, 0, 2) * shape;
+                float4 front = Pz{{r.Kernel}}({{args}}, head, {{design}});
+                [branch] if (head > duration)
+                {
+                    float4 back = Pz{{r.Kernel}}({{args}}, head - duration, {{design}});
+                    front = lerp(front, back, smoothstep(0, offset, head - duration));
+                }
+                return front;
+            }
+            """);
     }
 
     private static string Resource(string name)
@@ -177,6 +247,7 @@ internal static class GeneratorLibrary
         {
             if (r.Kernel == "Nebula" && video) source.AppendLine("#define PZ_VIDEO_NEBULA 1");
             source.AppendLine(Resource(r.Kernel));
+            EmitCycle(source, r);
         }
     }
 }
