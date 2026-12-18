@@ -374,7 +374,19 @@ internal static class Program
                 if(tabRefreshPhase==1)
                 {
                     Require(first.NativeElement.OwnerScene.ContainsElement(retainedTabBody.NativeElement) && !retainedTabBody.NativeElement.IsDisposed,"tab refresh and same-frame subtree reattachment preserve native content registration");
-                    Require(!first.NativeElement.OwnerScene.ContainsElement(inactiveTabBody.NativeElement), "the briefly selected tab does not remain registered after returning before presentation");
+                    // Mounted tabs retain their controls for reuse. Verify the live frame
+                    // and tick lists directly, including a positive control for each list.
+                    var tabScene = first.NativeElement.OwnerScene;
+                    Require(tabScene.ContainsElement(inactiveTabBody.NativeElement) && !inactiveTabBody.NativeElement.IsDisposed,
+                        "the inactive tab keeps its mounted controls for reuse");
+                    Require(tabScene.GetRenderOrderIndex(retainedTabBody.NativeElement) >= 0 &&
+                            tabScene.GetRenderOrderIndex(inactiveTabBody.NativeElement) == -1,
+                        "a brief selection cannot leave hidden controls in the next render or input order");
+                    var tickMethod = typeof(ProjectZ.Shared.Drawing.Scene).GetMethod("GetTabTickElements",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+                    var ticking = (IEnumerable<ProjectZ.Shared.Drawing.UI.SceneElement>)tickMethod.Invoke(tabScene, null)!;
+                    Require(ticking.Contains(retainedTabBody.NativeElement) && !ticking.Contains(inactiveTabBody.NativeElement),
+                        "the active tab ticks while its mounted sibling stays idle");
                     first.SaveFrame(Path.GetFullPath("artifacts/wpf-import/continuation-retained-tabs.png"));
                     Console.WriteLine($"TAB_BODY rectangle={retainedTabBody.NativeElement.Rectangle}; parent={ownerTab.NativeElement.Rectangle}; tabs={ownerTabs.NativeElement.Rectangle}; renderException={ProjectZ.Shared.Drawing.UI.SceneElement.FirstRenderException}");
                     Require(first.CaptureFrame().Count(c=>c.G>80&&c.R<30&&c.B<30)>100,"refreshed active tab body still renders actual pixels");

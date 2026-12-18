@@ -1223,6 +1223,13 @@ Namespace [Shared].Drawing.UI.Input
                 Children.Add(content)
             End Sub
 
+            ' SelectionChanged observers may measure the new tab before the next layout pass.
+            Public Sub SetTabViewport(area As RectangleElement)
+                Position = area.Position
+                Size = area.Size
+                AlignChildren()
+            End Sub
+
             Protected Overrides Sub AlignChildren()
                 If Children.Count = 0 Then Return
                 Children(0).Position = Position
@@ -1399,8 +1406,7 @@ Namespace [Shared].Drawing.UI.Input
             If previousSlot IsNot Nothing Then previousSlot.isVisible = False
 
             If nextSlot IsNot Nothing Then
-                nextSlot.Position = _contentArea.Position
-                nextSlot.Size = _contentArea.Size
+                nextSlot.SetTabViewport(_contentArea)
                 nextSlot.isVisible = True
                 Scene.SetInactiveTabContent(nextSlot, False)
             End If
@@ -1432,8 +1438,7 @@ Namespace [Shared].Drawing.UI.Input
             _contentArea.Position = New Vector2(Position.X, Position.Y + _tabHeaderHeight)
             _contentArea.Size = New Vector2(Size.X, Math.Max(0, Size.Y - _tabHeaderHeight))
             If _selectedContentSlot IsNot Nothing Then
-                _selectedContentSlot.Position = _contentArea.Position
-                _selectedContentSlot.Size = _contentArea.Size
+                _selectedContentSlot.SetTabViewport(_contentArea)
             End If
         End Sub
 
