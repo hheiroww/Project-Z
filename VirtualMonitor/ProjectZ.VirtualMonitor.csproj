@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <RootNamespace>ProjectZ.Displays</RootNamespace>
+    <Description>Application-owned software display surface and preview for Project-Z.</Description>
+  </PropertyGroup>
+</Project>
